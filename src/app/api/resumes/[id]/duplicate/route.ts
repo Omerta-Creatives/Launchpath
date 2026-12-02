@@ -18,8 +18,8 @@ export async function POST(req: Request, { params }: RouteContext) {
   const preAuth = applyPreAuthRateLimit(req, "resumes:duplicate");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -30,7 +30,7 @@ export async function POST(req: Request, { params }: RouteContext) {
   });
   if (!rateLimit.ok) return rateLimit.response;
 
-  const { data: source, error: loadError } = await supabase
+  const { data: source, error: loadError } = await db
     .from("resumes")
     .select(RESUME_SELECT_COLUMNS)
     .eq("id", id)
@@ -44,7 +44,7 @@ export async function POST(req: Request, { params }: RouteContext) {
     return apiError("Resume not found", { status: 404, headers: mergeHeaders(rateLimit.headers) });
   }
 
-  const planCheck = await checkPlanLimit(supabase, user, "resumes");
+  const planCheck = await checkPlanLimit(db, user, "resumes");
   if (!planCheck.ok) {
     return apiError(planCheck.message, { status: 402, headers: mergeHeaders(rateLimit.headers) }, {
       code: PLAN_LIMIT_ERROR_CODE,
@@ -57,7 +57,7 @@ export async function POST(req: Request, { params }: RouteContext) {
   const title = `Copy of ${source.title || "Untitled Resume"}`.slice(0, 120);
   const data = sanitizeResumeData({ ...source.data, title });
 
-  const { data: row, error } = await supabase
+  const { data: row, error } = await db
     .from("resumes")
     .insert({ user_id: user.id, title, data })
     .select(RESUME_SELECT_COLUMNS)

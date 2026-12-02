@@ -11,10 +11,9 @@ import {
   DEFAULT_SETTINGS,
   ONE_YEAR_SECONDS,
   SETTINGS_COOKIE_KEY,
-  decryptSettingsForClient,
   deepMerge,
-  encryptSettingsForStorage,
   isLikelyMissingTable,
+  normalizeStoredSettings,
   sanitizeSettingsPatch,
   type Settings,
 } from "@/lib/server/settings";
@@ -26,12 +25,11 @@ type SettingsRow = {
 };
 
 function parseCookieSettings(raw: string | undefined) {
-  if (!raw) return DEFAULT_SETTINGS;
+  if (!raw) return structuredClone(DEFAULT_SETTINGS);
   try {
-    const parsed = JSON.parse(raw) as Partial<Settings>;
-    return deepMerge(DEFAULT_SETTINGS, parsed);
+    return normalizeStoredSettings(JSON.parse(raw));
   } catch {
-    return DEFAULT_SETTINGS;
+    return structuredClone(DEFAULT_SETTINGS);
   }
 }
 
@@ -52,8 +50,8 @@ export async function GET(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "settings:get");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -67,7 +65,7 @@ export async function GET(req: Request) {
   const store = await cookies();
   const fallback = parseCookieSettings(store.get(SETTINGS_COOKIE_KEY)?.value);
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("user_settings")
     .select("data")
     .eq("user_id", user.id)
@@ -81,14 +79,24 @@ export async function GET(req: Request) {
     );
   }
 
-  // `resolved` holds the "storage" representation (integration tokens encrypted,
-  // when ENCRYPTION_KEY is configured) — write it to the DB/cookie as-is, and
-  // only decrypt the copy that goes back to the client.
-  const resolved = data?.data ? deepMerge(DEFAULT_SETTINGS, data.data) : fallback;
+  const resolved = data?.data ? normalizeStoredSettings(data.data) : fallback;
+  if (!resolved.profile.email && user.email) {
+    resolved.profile.email = user.email;
+  }
+  const metaName =
+    typeof user.user_metadata?.name === "string"
+      ? user.user_metadata.name
+      : typeof user.user_metadata?.full_name === "string"
+        ? user.user_metadata.full_name
+        : "";
+  if (!resolved.profile.name && metaName) {
+    resolved.profile.name = metaName;
+  }
+
   await writeSettingsCookie(resolved);
 
   return apiSuccess(
-    decryptSettingsForClient(resolved),
+    resolved,
     { status: 200, headers: mergeHeaders(rateLimit.headers) },
     {
       source: error ? "cookie-fallback" : "neon",
@@ -100,8 +108,8 @@ export async function PATCH(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "settings:patch");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -127,7 +135,7 @@ export async function PATCH(req: Request) {
   const store = await cookies();
   const fallback = parseCookieSettings(store.get(SETTINGS_COOKIE_KEY)?.value);
 
-  const currentResult = await supabase
+  const currentResult = await db
     .from("user_settings")
     .select("data")
     .eq("user_id", user.id)
@@ -141,20 +149,16 @@ export async function PATCH(req: Request) {
     );
   }
 
-  // Decrypt before merging with the (plaintext) incoming patch, so unchanged
-  // fields don't get double-encrypted, then re-encrypt just before persisting.
-  const currentStorage = currentResult.data?.data
-    ? deepMerge(DEFAULT_SETTINGS, currentResult.data.data)
+  const current = currentResult.data?.data
+    ? normalizeStoredSettings(currentResult.data.data)
     : fallback;
-  const current = decryptSettingsForClient(currentStorage);
   const merged = deepMerge(current, patch);
-  const mergedForStorage = encryptSettingsForStorage(merged);
 
   if (!isLikelyMissingTable(currentResult.error)) {
-    const upsert = await supabase.from("user_settings").upsert(
+    const upsert = await db.from("user_settings").upsert(
       {
         user_id: user.id,
-        data: mergedForStorage,
+        data: merged,
       },
       {
         onConflict: "user_id",
@@ -168,9 +172,14 @@ export async function PATCH(req: Request) {
         upsert.error.message
       );
     }
+
+    // Sync profile name into Better Auth `public."user"`
+    if (patch.profile?.name !== undefined && patch.profile.name.trim()) {
+      await db.users.updateProfile(user.id, { name: patch.profile.name });
+    }
   }
 
-  await writeSettingsCookie(mergedForStorage);
+  await writeSettingsCookie(merged);
   return apiSuccess(
     merged,
     { status: 200, headers: mergeHeaders(rateLimit.headers) },

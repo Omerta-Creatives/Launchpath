@@ -20,8 +20,8 @@ export async function POST(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "resume:tailor");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -52,7 +52,7 @@ export async function POST(req: Request) {
     });
   }
 
-  const { data: source, error: loadError } = await supabase
+  const { data: source, error: loadError } = await db
     .from("resumes")
     .select(RESUME_SELECT_COLUMNS)
     .eq("id", resumeId)
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
     return apiError("Resume not found", { status: 404, headers: mergeHeaders(rateLimit.headers) });
   }
 
-  const planCheck = await checkPlanLimit(supabase, user, "resumes");
+  const planCheck = await checkPlanLimit(db, user, "resumes");
   if (!planCheck.ok) {
     return apiError(planCheck.message, { status: 402, headers: mergeHeaders(rateLimit.headers) }, {
       code: PLAN_LIMIT_ERROR_CODE,
@@ -84,7 +84,7 @@ export async function POST(req: Request) {
   });
 
   const title = result.data.title || `${source.title} — ${position}`;
-  const { data: row, error } = await supabase
+  const { data: row, error } = await db
     .from("resumes")
     .insert({ user_id: user.id, title, data: result.data })
     .select(RESUME_SELECT_COLUMNS)

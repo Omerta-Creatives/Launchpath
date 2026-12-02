@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { ArrowRight, Copy, PenLine, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, Copy, PenLine, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -14,9 +14,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { PageHeader } from "@/components/dashboard/PageHeader";
 import { EmptyState } from "@/components/dashboard/EmptyState";
-import { type EssayStatus, countWords } from "@/lib/server/essays";
+import { ESSAY_STATUSES, type EssayStatus, countWords } from "@/lib/server/essays";
 
 type Essay = {
   id: string;
@@ -32,8 +40,6 @@ type Essay = {
 type ApplicationOption = { id: string; program: string };
 
 const NONE = "__none__";
-const SELECT_CLASS =
-  "h-11 w-full rounded-2xl border border-input bg-background/60 px-4 text-sm text-foreground shadow-sm outline-none focus-visible:border-primary/50 focus-visible:ring-[3px] focus-visible:ring-ring";
 
 const STATUS_TONE: Record<EssayStatus, string> = {
   "Not started": "bg-muted text-muted-foreground",
@@ -50,6 +56,8 @@ function EssaysIndex() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [applications, setApplications] = useState<ApplicationOption[]>([]);
+  const [statusFilter, setStatusFilter] = useState<EssayStatus | "all">("all");
+  const [query, setQuery] = useState("");
 
   // New-essay form, prefillable from ?new=1&title=&prompt= (opportunity detail page).
   const [showForm, setShowForm] = useState(searchParams.get("new") === "1");
@@ -81,12 +89,38 @@ function EssaysIndex() {
       .then((res) => res.json())
       .then((payload) => {
         const rows = Array.isArray(payload?.data) ? payload.data : [];
-        setApplications(rows.map((r: { id: string; program: string }) => ({ id: r.id, program: r.program })));
+        setApplications(
+          rows.map((r: { id: string; program: string }) => ({ id: r.id, program: r.program }))
+        );
       })
       .catch(() => {});
   }, [fetchEssays]);
 
-  const applicationTitle = useMemo(() => new Map(applications.map((a) => [a.id, a.program])), [applications]);
+  const applicationTitle = useMemo(
+    () => new Map(applications.map((a) => [a.id, a.program])),
+    [applications]
+  );
+
+  const counts = useMemo(() => {
+    const map: Record<string, number> = { all: essays.length };
+    for (const e of essays) {
+      map[e.status] = (map[e.status] || 0) + 1;
+    }
+    return map;
+  }, [essays]);
+
+  const visibleEssays = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return essays.filter((essay) => {
+      if (statusFilter !== "all" && essay.status !== statusFilter) return false;
+      if (q) {
+        const linked = essay.application_id ? applicationTitle.get(essay.application_id) || "" : "";
+        const hay = `${essay.title} ${essay.prompt} ${linked}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [essays, statusFilter, query, applicationTitle]);
 
   const createEssay = async () => {
     if (!title.trim()) {
@@ -148,7 +182,7 @@ function EssaysIndex() {
       <PageHeader
         icon={PenLine}
         title="Essays & Statements"
-        description="Keep every scholarship essay and personal statement next to its prompt, word limit, and application."
+        description="Draft scholarship essays, research proposals, and personal statements alongside word budgets and AI Essay Coach."
         action={
           <Button onClick={() => setShowForm((v) => !v)}>
             <Plus className="h-4 w-4" />
@@ -190,7 +224,7 @@ function EssaysIndex() {
               <Textarea
                 id="essay-prompt"
                 rows={3}
-                placeholder="Paste the question exactly as the application words it."
+                placeholder="Paste the question exactly as the scholarship or university words it."
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
               />
@@ -198,21 +232,19 @@ function EssaysIndex() {
             <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
               <div className="space-y-1.5">
                 <Label htmlFor="essay-application">Linked application (optional)</Label>
-                <select
-                  id="essay-application"
-                  value={applicationId}
-                  onChange={(e) => setApplicationId(e.target.value)}
-                  className={SELECT_CLASS}
-                >
-                  <option value={NONE} className="bg-background text-foreground">
-                    Not linked
-                  </option>
-                  {applications.map((app) => (
-                    <option key={app.id} value={app.id} className="bg-background text-foreground">
-                      {app.program}
-                    </option>
-                  ))}
-                </select>
+                <Select value={applicationId} onValueChange={setApplicationId}>
+                  <SelectTrigger id="essay-application">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>Not linked</SelectItem>
+                    {applications.map((app) => (
+                      <SelectItem key={app.id} value={app.id}>
+                        {app.program}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="flex gap-2">
                 <Button variant="outline" onClick={() => setShowForm(false)} disabled={saving}>
@@ -227,6 +259,42 @@ function EssaysIndex() {
         </Card>
       )}
 
+      {essays.length > 0 && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Tabs
+            value={statusFilter}
+            onValueChange={(v) => setStatusFilter(v as EssayStatus | "all")}
+          >
+            <TabsList className="flex-wrap">
+              <TabsTrigger value="all">
+                All
+                <span className="ml-1.5 font-mono text-[11px] opacity-75">{counts.all || 0}</span>
+              </TabsTrigger>
+              {ESSAY_STATUSES.map((s) => (
+                <TabsTrigger key={s} value={s}>
+                  {s}
+                  {counts[s] ? (
+                    <span className="ml-1.5 font-mono text-[11px] opacity-75">{counts[s]}</span>
+                  ) : null}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+
+          <div className="relative sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              aria-label="Filter essays"
+              placeholder="Search essays or prompts..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="pl-9"
+            />
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {[0, 1, 2].map((i) => (
@@ -239,11 +307,11 @@ function EssaysIndex() {
         <EmptyState
           icon={PenLine}
           title="No essays yet"
-          description="Create one for each prompt you need to answer."
+          description="Create one for each scholarship or admissions prompt you need to answer."
           tips={[
-            "Paste the prompt exactly so you can check your draft against it.",
-            "Set the word limit and the editor will show how much room is left.",
-            "Reuse a strong essay by duplicating it for a similar prompt.",
+            "Paste the prompt exactly so AI Essay Coach can evaluate your alignment.",
+            "Set the word limit and the editor will track your budget live.",
+            "Reuse a strong essay by duplicating it for a similar fellowship.",
           ]}
           action={
             <Button variant="outline" onClick={() => setShowForm(true)}>
@@ -251,24 +319,39 @@ function EssaysIndex() {
             </Button>
           }
         />
+      ) : visibleEssays.length === 0 ? (
+        <EmptyState
+          icon={PenLine}
+          title="No matching essays"
+          description="Try switching status tabs or clearing your search query."
+        />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {essays.map((essay, i) => {
+          {visibleEssays.map((essay, i) => {
             const words = countWords(essay.content);
-            const pct = essay.word_limit ? Math.min(100, Math.round((words / essay.word_limit) * 100)) : null;
+            const pct = essay.word_limit
+              ? Math.min(100, Math.round((words / essay.word_limit) * 100))
+              : null;
             const linked = essay.application_id ? applicationTitle.get(essay.application_id) : null;
             return (
               <motion.div
                 key={essay.id}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, delay: Math.min(i * 0.05, 0.4) }}
+                initial={{ opacity: 0, y: 6, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{
+                  duration: 0.24,
+                  delay: Math.min(i * 0.035, 0.24),
+                  ease: [0.23, 1, 0.32, 1],
+                }}
               >
-                <Card className="flex h-full flex-col">
+                <Card className="hover-card flex h-full flex-col">
                   <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
                     <div className="min-w-0 space-y-2">
                       <CardTitle className="text-base leading-snug">
-                        <Link href={`/dashboard/essays/${essay.id}`} className="hover:text-primary hover:underline">
+                        <Link
+                          href={`/dashboard/essays/${essay.id}`}
+                          className="hover:text-primary hover:underline"
+                        >
                           {essay.title}
                         </Link>
                       </CardTitle>
@@ -277,29 +360,35 @@ function EssaysIndex() {
                       </Badge>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         aria-label="Duplicate essay"
                         title="Duplicate for a similar prompt"
                         onClick={() => duplicateEssay(essay.id)}
-                        className="rounded-full p-1.5 text-muted-foreground hover:bg-accent/70 hover:text-foreground"
+                        className="text-muted-foreground hover:text-foreground"
                       >
                         <Copy className="h-4 w-4" />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         aria-label="Delete essay"
                         onClick={() => deleteEssay(essay.id)}
-                        className="rounded-full p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       >
                         <Trash2 className="h-4 w-4" />
-                      </button>
+                      </Button>
                     </div>
                   </CardHeader>
                   <CardContent className="flex flex-1 flex-col gap-3">
-                    {essay.prompt && <p className="line-clamp-2 text-sm text-muted-foreground">{essay.prompt}</p>}
+                    {essay.prompt && (
+                      <p className="line-clamp-2 text-sm text-muted-foreground">{essay.prompt}</p>
+                    )}
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <div className="flex items-center justify-between font-mono text-xs tabular-nums text-muted-foreground">
                         <span>{words} words</span>
                         {essay.word_limit && <span>limit {essay.word_limit}</span>}
                       </div>

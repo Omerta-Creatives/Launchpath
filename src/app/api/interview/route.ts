@@ -16,6 +16,7 @@ import {
   type InterviewStatus,
   sanitizeInterviewApplicationRef as sanitizeApplicationRef,
   sanitizeInterviewDate as sanitizeDate,
+  sanitizeInterviewRound as sanitizeRound,
   sanitizeInterviewStatus as sanitizeStatus,
   sanitizeInterviewText as sanitizeText,
 } from "@/lib/server/interviews";
@@ -24,8 +25,8 @@ export async function GET(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "interview:get");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -38,8 +39,10 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const page = clampInt(searchParams.get("page"), 1, 1, 1000);
-  const limit = clampInt(searchParams.get("limit"), 10, 1, 50);
+  const limit = clampInt(searchParams.get("limit"), 20, 1, 100);
   const rawStatus = searchParams.get("status");
+  const upcoming = searchParams.get("upcoming") === "1";
+  const searchQuery = (searchParams.get("q") || "").trim().slice(0, 100);
   const statusFilter = rawStatus ? sanitizeStatus(rawStatus) : null;
 
   if (rawStatus && !ALLOWED_STATUS.has(rawStatus as InterviewStatus)) {
@@ -49,18 +52,27 @@ export async function GET(req: Request) {
   const from = (page - 1) * limit;
   const to = from + limit - 1;
 
-  let query = supabase
+  let query = db
     .from("interviews")
     .select(INTERVIEW_SELECT_COLUMNS, { count: "exact" })
-    .eq("user_id", user.id)
-    .order("date", { ascending: true })
-    .range(from, to);
+    .eq("user_id", user.id);
 
   if (statusFilter) {
     query = query.eq("status", statusFilter);
   }
 
-  const { data, error, count } = await query;
+  if (upcoming) {
+    query = query.in("status", ["Scheduled", "Pending"]).gte("date", new Date().toISOString().slice(0, 10));
+  }
+
+  if (searchQuery) {
+    const escaped = searchQuery.replace(/[%_\\]/g, "\\$&");
+    query = query.ilike("candidate", `%${escaped}%`);
+  }
+
+  const { data, error, count } = await query
+    .order("date", { ascending: true })
+    .range(from, to);
 
   if (error) {
     if (isLikelyMissingTable(error)) {
@@ -96,8 +108,8 @@ export async function POST(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "interview:post");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -120,6 +132,8 @@ export async function POST(req: Request) {
   const position = sanitizeText(body.position, 120);
   const date = sanitizeDate(body.date);
   const status = sanitizeStatus(body.status);
+  const roundType = sanitizeRound(body.roundType ?? body.round_type);
+  const interviewer = sanitizeText(body.interviewer, 120);
   const applicationId = sanitizeApplicationRef(body.applicationId);
   const notes = sanitizeText(body.notes, 4000);
   const location = sanitizeText(body.location, 200);
@@ -128,7 +142,7 @@ export async function POST(req: Request) {
     return apiError("Company and position are required", { status: 422, headers: mergeHeaders(rateLimit.headers) });
   }
 
-  const planCheck = await checkPlanLimit(supabase, user, "interviews");
+  const planCheck = await checkPlanLimit(db, user, "interviews");
   if (!planCheck.ok) {
     return apiError(planCheck.message, { status: 402, headers: mergeHeaders(rateLimit.headers) }, {
       code: PLAN_LIMIT_ERROR_CODE,
@@ -138,7 +152,7 @@ export async function POST(req: Request) {
     });
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("interviews")
     .insert({
       user_id: user.id,
@@ -146,6 +160,8 @@ export async function POST(req: Request) {
       position,
       date,
       status,
+      round_type: roundType,
+      interviewer,
       application_id: applicationId,
       notes,
       location,
@@ -156,7 +172,7 @@ export async function POST(req: Request) {
   if (error) {
     if (isLikelyMissingTable(error)) {
       return apiError(
-        "Interviews table is missing. Create table `interviews` to enable persistence.",
+        "Interviews table is missing. Run Neon schema migrations to enable persistence.",
         { status: 501, headers: mergeHeaders(rateLimit.headers) }
       );
     }

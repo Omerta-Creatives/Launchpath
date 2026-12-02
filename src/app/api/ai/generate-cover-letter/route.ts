@@ -22,8 +22,8 @@ export async function POST(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "cover-letter:generate");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
     return apiError("Company and position are required", { status: 422, headers: mergeHeaders(rateLimit.headers) });
   }
 
-  const planCheck = await checkPlanLimit(supabase, user, "coverLettersPerMonth");
+  const planCheck = await checkPlanLimit(db, user, "coverLettersPerMonth");
   if (!planCheck.ok) {
     return apiError(planCheck.message, { status: 402, headers: mergeHeaders(rateLimit.headers) }, {
       code: PLAN_LIMIT_ERROR_CODE,
@@ -58,12 +58,12 @@ export async function POST(req: Request) {
 
   // Fallback name when no resume is attached: profile name from settings,
   // then the auth-provider full name, then nothing (template shows [Your Name]).
-  const fallbackName = await resolveDisplayName(supabase, user.id, user.user_metadata);
+  const fallbackName = await resolveDisplayName(db, user.id, user.user_metadata);
 
   let profile: ApplicantProfile | undefined;
   if (sanitized.resumeId) {
-    // RLS scopes this to the caller, so a foreign resume id just returns nothing.
-    const { data, error } = await supabase
+    // Scoped to user_id so a foreign resume id returns nothing.
+    const { data, error } = await db
       .from("resumes")
       .select("data")
       .eq("id", sanitized.resumeId)
@@ -94,11 +94,11 @@ export async function POST(req: Request) {
 }
 
 async function resolveDisplayName(
-  supabase: Awaited<ReturnType<typeof requireApiUser>>["supabase"],
+  db: Awaited<ReturnType<typeof requireApiUser>>["db"],
   userId: string,
   userMetadata: Record<string, unknown> | undefined
 ) {
-  const { data } = await supabase
+  const { data } = await db
     .from("user_settings")
     .select("data")
     .eq("user_id", userId)

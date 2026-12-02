@@ -6,11 +6,12 @@ export type ExternalGrant = {
   title: string;
   organization: string;
   amount?: string;
+  deadline?: string;
   country: string;
   link: string;
 };
 
-const CACHE_KEY = "external:grants-gov:raw";
+const CACHE_KEY = "external:grants-gov:raw:v2";
 const CACHE_TTL_MS = 1000 * 60 * 60 * 6;
 const FETCH_TIMEOUT_MS = 6000;
 
@@ -18,7 +19,19 @@ type GrantsGovOppHit = {
   id: string;
   title: string;
   agency: string;
+  closeDate?: string;
 };
+
+function normalizeGrantsGovDate(value?: string): string | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  const slashMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (slashMatch) {
+    const [, mm, dd, yyyy] = slashMatch;
+    return `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+  }
+  return raw;
+}
 
 export async function fetchGrantsGovGrants(): Promise<ExternalGrant[]> {
   const cached = getCache<ExternalGrant[]>(CACHE_KEY);
@@ -43,6 +56,7 @@ export async function fetchGrantsGovGrants(): Promise<ExternalGrant[]> {
       id: `grants-${hit.id}`,
       title: hit.title,
       organization: hit.agency,
+      deadline: normalizeGrantsGovDate(hit.closeDate),
       country: "United States",
       link: `https://www.grants.gov/search-results-detail/${hit.id}`,
     }));

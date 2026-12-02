@@ -1,16 +1,5 @@
-import crypto from "crypto";
 import { neon } from "@neondatabase/serverless";
-import { cookies } from "next/headers";
-import {
-  SESSION_COOKIE_NAME,
-  SESSION_DURATION_SECONDS,
-  type SessionTokenPayload,
-  type User,
-  type UserRole,
-  payloadToUser,
-  signSessionToken,
-  verifySessionToken,
-} from "@/lib/auth-token";
+import { normalizeBetterAuthUser, type User, type UserRole } from "@/lib/auth-types";
 
 export type { User, UserRole };
 
@@ -27,9 +16,6 @@ export type QueryResult<T> = {
 };
 
 const ALLOWED_TABLES = new Set([
-  "users",
-  "user_mfa_factors",
-  "password_reset_tokens",
   "user_settings",
   "resumes",
   "cover_letters",
@@ -38,9 +24,17 @@ const ALLOWED_TABLES = new Set([
   "saved_opportunities",
   "essays",
   "recommenders",
+  "contact_messages",
+  "opportunity_catalog",
 ]);
 
-const JSONB_COLUMNS = new Set(["data", "meta", "user_metadata", "app_metadata"]);
+const JSONB_COLUMNS = new Set([
+  "data",
+  "meta",
+  "prep_questions",
+  "fields",
+  "extra_links",
+]);
 const DATE_ONLY_COLUMNS = new Set(["date", "deadline", "due_date"]);
 const IDENTIFIER_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -59,12 +53,20 @@ export function isNeonConfigured(): boolean {
   return url.startsWith("postgres://") || url.startsWith("postgresql://");
 }
 
+let cachedSqlUrl: string | null = null;
+let cachedSqlExecutor: ReturnType<typeof neon> | null = null;
+
 function getSqlExecutor() {
   const url = getDatabaseUrl();
   if (!url) {
     throw new Error("DATABASE_URL is not configured. Connect Neon Postgres in .env.local or Vercel.");
   }
-  return neon(url);
+  if (cachedSqlExecutor && cachedSqlUrl === url) {
+    return cachedSqlExecutor;
+  }
+  cachedSqlUrl = url;
+  cachedSqlExecutor = neon(url);
+  return cachedSqlExecutor;
 }
 
 export async function rawQuery<T = Record<string, unknown>>(
@@ -177,7 +179,7 @@ class NeonQueryBuilder<T = unknown> implements PromiseLike<QueryResult<T>> {
     return this;
   }
 
-  upsert(values: Record<string, unknown>, options?: { onConflict?: string }) {
+  upsert(values: Record<string, unknown> | Array<Record<string, unknown>>, options?: { onConflict?: string }) {
     this.operation = "upsert";
     this.valuesPayload = values;
     this.conflictTarget = options?.onConflict || null;
@@ -194,6 +196,23 @@ class NeonQueryBuilder<T = unknown> implements PromiseLike<QueryResult<T>> {
     const col = sanitizeColumn(column);
     this.whereClauses.push({
       build: (nextParam) => (value === null ? `${col} IS NULL` : `${col} = ${nextParam(value)}`),
+    });
+    return this;
+  }
+
+  neq(column: string, value: unknown) {
+    const col = sanitizeColumn(column);
+    this.whereClauses.push({
+      build: (nextParam) =>
+        value === null ? `${col} IS NOT NULL` : `${col} IS DISTINCT FROM ${nextParam(value)}`,
+    });
+    return this;
+  }
+
+  ilike(column: string, pattern: string) {
+    const col = sanitizeColumn(column);
+    this.whereClauses.push({
+      build: (nextParam) => `${col} ILIKE ${nextParam(pattern)}`,
     });
     return this;
   }
@@ -215,6 +234,14 @@ class NeonQueryBuilder<T = unknown> implements PromiseLike<QueryResult<T>> {
     const col = sanitizeColumn(column);
     this.whereClauses.push({
       build: (nextParam) => `${col} >= ${nextParam(value)}`,
+    });
+    return this;
+  }
+
+  lte(column: string, value: unknown) {
+    const col = sanitizeColumn(column);
+    this.whereClauses.push({
+      build: (nextParam) => `${col} <= ${nextParam(value)}`,
     });
     return this;
   }
@@ -348,35 +375,60 @@ class NeonQueryBuilder<T = unknown> implements PromiseLike<QueryResult<T>> {
       }
 
       if (this.operation === "insert" || this.operation === "upsert") {
-        const record = Array.isArray(this.valuesPayload) ? this.valuesPayload[0] : this.valuesPayload;
-        if (!record || typeof record !== "object") {
+        const records = Array.isArray(this.valuesPayload)
+          ? this.valuesPayload
+          : this.valuesPayload
+            ? [this.valuesPayload]
+            : [];
+
+        if (records.length === 0 || typeof records[0] !== "object" || !records[0]) {
           return { data: null, error: { message: "Insert payload is required" } };
         }
 
-        const keys = Object.keys(record).filter((k) => record[k] !== undefined);
+        const keySet = new Set<string>();
+        for (const rec of records) {
+          for (const k of Object.keys(rec)) {
+            if (rec[k] !== undefined) keySet.add(k);
+          }
+        }
+        const keys = Array.from(keySet);
+        if (keys.length === 0) {
+          return { data: null, error: { message: "Insert payload has no columns" } };
+        }
+
         const colNames = keys.map((k) => sanitizeColumn(k));
-        const valPlaceholders = keys.map((k) => this.prepareValue(k, record[k]).placeholder(nextParam));
+        const tupleStrings = records.map((rec) => {
+          const vals = keys.map((k) =>
+            this.prepareValue(k, rec[k] === undefined ? null : rec[k]).placeholder(nextParam)
+          );
+          return `(${vals.join(", ")})`;
+        });
 
         let conflictSql = "";
         if (this.operation === "upsert" && this.conflictTarget) {
-          const conflictCols = this.conflictTarget
-            .split(",")
-            .map((c) => sanitizeColumn(c))
-            .join(", ");
+          const rawConflictCols = this.conflictTarget.split(",").map((c) => c.trim()).filter(Boolean);
+          const conflictSet = new Set(rawConflictCols);
+          const conflictColsSql = rawConflictCols.map((c) => sanitizeColumn(c)).join(", ");
           const updateAssignments = keys
-            .filter((k) => k !== this.conflictTarget)
+            .filter((k) => !conflictSet.has(k))
             .map((k) => `${sanitizeColumn(k)} = EXCLUDED.${sanitizeColumn(k)}`);
           conflictSql =
             updateAssignments.length > 0
-              ? ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateAssignments.join(", ")}`
-              : ` ON CONFLICT (${conflictCols}) DO NOTHING`;
+              ? ` ON CONFLICT (${conflictColsSql}) DO UPDATE SET ${updateAssignments.join(", ")}`
+              : ` ON CONFLICT (${conflictColsSql}) DO NOTHING`;
         }
 
         const returningCols = this.hasReturningSelect ? sanitizeSelectList(this.selectColumns) : "*";
-        const sqlText = `INSERT INTO ${tableSql} (${colNames.join(", ")}) VALUES (${valPlaceholders.join(", ")})${conflictSql} RETURNING ${returningCols}`;
+        const sqlText = `INSERT INTO ${tableSql} (${colNames.join(", ")}) VALUES ${tupleStrings.join(", ")}${conflictSql} RETURNING ${returningCols}`;
         const rows = await rawQuery<Record<string, unknown>>(sqlText, params);
 
-        if (this.rowMode === "single" || this.rowMode === "maybeSingle") {
+        if (this.rowMode === "single") {
+          if (rows.length === 0) {
+            return { data: null, error: { message: "Row not found", code: "PGRST116" } };
+          }
+          return { data: rows[0] as unknown as T, error: null };
+        }
+        if (this.rowMode === "maybeSingle") {
           return { data: (rows[0] ?? null) as unknown as T, error: null };
         }
         return { data: rows as unknown as T, error: null };
@@ -438,604 +490,101 @@ class NeonQueryBuilder<T = unknown> implements PromiseLike<QueryResult<T>> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Password Hashing (Node crypto.scryptSync)
-// ---------------------------------------------------------------------------
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `scrypt:${salt}:${hash}`;
-}
-
-export function verifyPassword(password: string, stored: string): boolean {
-  const [scheme, salt, hash] = (stored || "").split(":");
-  if (scheme !== "scrypt" || !salt || !hash) return false;
-  try {
-    const derived = crypto.scryptSync(password, salt, 64);
-    const expected = Buffer.from(hash, "hex");
-    if (derived.length !== expected.length) return false;
-    return crypto.timingSafeEqual(derived, expected);
-  } catch {
-    return false;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Native RFC 6238 TOTP MFA Helpers
-// ---------------------------------------------------------------------------
-const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-
-export function generateTotpSecret(byteLength = 20): string {
-  const bytes = crypto.randomBytes(byteLength);
-  let bits = 0;
-  let value = 0;
-  let output = "";
-  for (let i = 0; i < bytes.length; i++) {
-    value = (value << 8) | bytes[i];
-    bits += 8;
-    while (bits >= 5) {
-      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) {
-    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
-  }
-  return output;
-}
-
-function decodeBase32(input: string): Buffer {
-  const cleaned = input.toUpperCase().replace(/[^A-Z2-7]/g, "");
-  let bits = 0;
-  let value = 0;
-  const out: number[] = [];
-  for (let i = 0; i < cleaned.length; i++) {
-    const idx = BASE32_ALPHABET.indexOf(cleaned[i]);
-    if (idx === -1) continue;
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      out.push((value >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
-  }
-  return Buffer.from(out);
-}
-
-function generateHotp(secretBase32: string, counter: number): string {
-  const key = decodeBase32(secretBase32);
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64BE(BigInt(counter));
-  const hmac = crypto.createHmac("sha1", key).update(buf).digest();
-  const offset = hmac[hmac.length - 1] & 0x0f;
-  const code =
-    ((hmac[offset] & 0x7f) << 24) |
-    ((hmac[offset + 1] & 0xff) << 16) |
-    ((hmac[offset + 2] & 0xff) << 8) |
-    (hmac[offset + 3] & 0xff);
-  return String(code % 1_000_000).padStart(6, "0");
-}
-
-export function verifyTotpCode(secretBase32: string, code: string, window = 1): boolean {
-  const cleanCode = code.replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(cleanCode)) return false;
-  const currentStep = Math.floor(Date.now() / 1000 / 30);
-  for (let w = -window; w <= window; w++) {
-    if (generateHotp(secretBase32, currentStep + w) === cleanCode) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function buildTotpQrSvgDataUri(email: string, secret: string): string {
-  const otpauth = `otpauth://totp/LaunchPath:${encodeURIComponent(email)}?secret=${secret}&issuer=LaunchPath`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" width="220" height="220">
-    <rect width="220" height="220" rx="20" fill="#ffffff"/>
-    <rect x="16" y="16" width="52" height="52" rx="8" fill="none" stroke="#0f172a" stroke-width="6"/>
-    <rect x="28" y="28" width="28" height="28" rx="4" fill="#0f172a"/>
-    <rect x="152" y="16" width="52" height="52" rx="8" fill="none" stroke="#0f172a" stroke-width="6"/>
-    <rect x="164" y="28" width="28" height="28" rx="4" fill="#0f172a"/>
-    <rect x="16" y="152" width="52" height="52" rx="8" fill="none" stroke="#0f172a" stroke-width="6"/>
-    <rect x="28" y="164" width="28" height="28" rx="4" fill="#0f172a"/>
-    <rect x="84" y="84" width="52" height="52" rx="10" fill="#2563eb" opacity="0.12"/>
-    <text x="110" y="106" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#1e293b">TOTP KEY</text>
-    <text x="110" y="122" text-anchor="middle" font-family="monospace" font-size="9" fill="#2563eb">${secret.slice(0, 10)}…</text>
-    <title>${otpauth}</title>
-  </svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-// ---------------------------------------------------------------------------
-// User Row Conversion & Cookie Helpers
-// ---------------------------------------------------------------------------
-type DbUserRow = {
+type BetterAuthUserRow = {
   id: string;
+  name: string;
   email: string;
-  password_hash: string;
-  role: UserRole;
-  user_metadata: Record<string, unknown> | null;
-  app_metadata: Record<string, unknown> | null;
-  created_at: string;
-  updated_at?: string;
+  emailVerified: boolean;
+  image: string | null;
+  twoFactorEnabled: boolean | null;
+  role: string | null;
+  plan: string | null;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
-export function rowToUser(row: DbUserRow): User {
-  const role: UserRole =
-    row.role === "superadmin" || row.role === "admin" ? row.role : "user";
-  const appMeta = {
-    ...(row.app_metadata || {}),
-    role,
-    ...(role === "superadmin" ? { plan: "team", is_superadmin: true } : {}),
-  };
-  const userMeta = {
-    ...(row.user_metadata || {}),
-    role,
-  };
-  return {
-    id: row.id,
-    email: row.email,
-    role,
-    aud: "authenticated",
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-    user_metadata: userMeta,
-    app_metadata: appMeta,
-    identities: [{ id: row.id, user_id: row.id, provider: "email" }],
-  };
-}
-
-export async function hasVerifiedMfaFactor(userId: string): Promise<boolean> {
-  try {
-    const rows = await rawQuery<{ id: string }>(
-      `SELECT id FROM public.user_mfa_factors WHERE user_id = $1 AND status = 'verified' LIMIT 1`,
-      [userId]
-    );
-    return rows.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-export async function writeSessionCookie(
-  user: User,
-  options?: { aal?: "aal1" | "aal2"; nextAal?: "aal1" | "aal2" }
-) {
-  const mfaEnabled =
-    options?.nextAal !== undefined ? options.nextAal === "aal2" : await hasVerifiedMfaFactor(user.id);
-  const aal = options?.aal ?? "aal1";
-  const nextAal = mfaEnabled ? "aal2" : "aal1";
-
-  const token = await signSessionToken({
-    sub: user.id,
-    email: user.email,
-    role: user.role,
-    aal,
-    nextAal,
-    user_metadata: user.user_metadata,
-    app_metadata: user.app_metadata,
-    created_at: user.created_at,
-  });
-
-  try {
-    const store = await cookies();
-    store.set({
-      name: SESSION_COOKIE_NAME,
-      value: token,
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: SESSION_DURATION_SECONDS,
-    });
-  } catch {
-    // Ignored when called outside a mutable cookie context
-  }
-
-  return { token, aal, nextAal };
-}
-
-export async function clearSessionCookie() {
-  try {
-    const store = await cookies();
-    store.delete(SESSION_COOKIE_NAME);
-  } catch {
-    // ignore
-  }
-}
-
-export async function readCurrentSessionPayload(): Promise<SessionTokenPayload | null> {
-  try {
-    const store = await cookies();
-    const token = store.get(SESSION_COOKIE_NAME)?.value;
-    return await verifySessionToken(token);
-  } catch {
-    return null;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Server Neon Client (Drop-in replacement for Server + Admin clients)
-// ---------------------------------------------------------------------------
-export function createNeonServerClient() {
+export function createNeonClient() {
   return {
     from<T = Record<string, unknown>>(table: string) {
       return new NeonQueryBuilder<T>(table);
     },
-    auth: {
-      async getUser(): Promise<{ data: { user: User | null }; error: DbError | null }> {
-        const payload = await readCurrentSessionPayload();
-        if (!payload) {
-          return { data: { user: null }, error: { message: "Not authenticated" } };
-        }
-
-        // Fetch fresh user from Neon DB if available, falling back to signed JWT claims
+    users: {
+      async getById(userId: string): Promise<{ data: { user: User | null }; error: DbError | null }> {
         try {
-          const rows = await rawQuery<DbUserRow>(
-            `SELECT id, email, password_hash, role, user_metadata, app_metadata, created_at, updated_at
-             FROM public.users WHERE id = $1 LIMIT 1`,
-            [payload.sub]
+          const rows = await rawQuery<BetterAuthUserRow>(
+            `SELECT id, name, email, "emailVerified", image, "twoFactorEnabled",
+                    role, plan, "stripeCustomerId", "stripeSubscriptionId", "createdAt", "updatedAt"
+             FROM public."user"
+             WHERE id = $1
+             LIMIT 1`,
+            [userId]
           );
-          if (rows[0]) {
-            return { data: { user: rowToUser(rows[0]) }, error: null };
+          if (!rows[0]) {
+            return { data: { user: null }, error: { message: "User not found" } };
           }
-        } catch {
-          // Fallback to signed token user if DB is transiently unreachable
-        }
-
-        return { data: { user: payloadToUser(payload) }, error: null };
-      },
-
-      async getSession() {
-        const payload = await readCurrentSessionPayload();
-        if (!payload) {
-          return { data: { session: null }, error: null };
-        }
-        const user = payloadToUser(payload);
-        return {
-          data: {
-            session: {
-              user,
-              aal: payload.aal,
-              nextAal: payload.nextAal,
-              expires_at: payload.exp,
-            },
-          },
-          error: null,
-        };
-      },
-
-      async signInWithPassword({ email, password }: { email: string; password: string }) {
-        const normalizedEmail = email.trim().toLowerCase();
-        try {
-          const rows = await rawQuery<DbUserRow>(
-            `SELECT id, email, password_hash, role, user_metadata, app_metadata, created_at, updated_at
-             FROM public.users WHERE lower(email) = $1 LIMIT 1`,
-            [normalizedEmail]
-          );
-          const row = rows[0];
-          if (!row || !verifyPassword(password, row.password_hash)) {
-            return {
-              data: { user: null, session: null },
-              error: { message: "Invalid email or password" },
-            };
-          }
-
-          const user = rowToUser(row);
-          const mfaEnabled = await hasVerifiedMfaFactor(user.id);
-          const { token, aal, nextAal } = await writeSessionCookie(user, {
-            aal: "aal1",
-            nextAal: mfaEnabled ? "aal2" : "aal1",
-          });
-
-          return {
-            data: {
-              user,
-              session: { access_token: token, user, aal, nextAal },
-            },
-            error: null,
-          };
-        } catch (err) {
-          return {
-            data: { user: null, session: null },
-            error: toDbError(err),
-          };
-        }
-      },
-
-      async signUp({
-        email,
-        password,
-        options,
-      }: {
-        email: string;
-        password: string;
-        options?: { data?: Record<string, unknown>; emailRedirectTo?: string };
-      }) {
-        const normalizedEmail = email.trim().toLowerCase();
-        try {
-          const existing = await rawQuery<{ id: string }>(
-            `SELECT id FROM public.users WHERE lower(email) = $1 LIMIT 1`,
-            [normalizedEmail]
-          );
-          if (existing.length > 0) {
-            return {
-              data: { user: null, session: null },
-              error: { message: "An account with this email already exists" },
-            };
-          }
-
-          const passwordHash = hashPassword(password);
-          const isSuperadminEmail = normalizedEmail === "demolablaze@gmail.com";
-          const role: UserRole = isSuperadminEmail ? "superadmin" : "user";
-          const userMeta = {
-            ...(options?.data || {}),
-            role,
-          };
-          const appMeta = isSuperadminEmail
-            ? { role: "superadmin", plan: "team", is_superadmin: true }
-            : { role: "user", plan: "starter" };
-
-          const rows = await rawQuery<DbUserRow>(
-            `INSERT INTO public.users (email, password_hash, role, user_metadata, app_metadata)
-             VALUES ($1, $2, $3, $4::jsonb, $5::jsonb)
-             RETURNING id, email, password_hash, role, user_metadata, app_metadata, created_at, updated_at`,
-            [
-              normalizedEmail,
-              passwordHash,
-              role,
-              JSON.stringify(userMeta),
-              JSON.stringify(appMeta),
-            ]
-          );
-
-          const user = rowToUser(rows[0]);
-          const { token, aal, nextAal } = await writeSessionCookie(user, {
-            aal: "aal1",
-            nextAal: "aal1",
-          });
-
-          return {
-            data: {
-              user,
-              session: { access_token: token, user, aal, nextAal },
-            },
-            error: null,
-          };
-        } catch (err) {
-          return {
-            data: { user: null, session: null },
-            error: toDbError(err),
-          };
-        }
-      },
-
-      async signOut(): Promise<{ error: DbError | null }> {
-        await clearSessionCookie();
-        return { error: null };
-      },
-
-      async updateUser({ password, data }: { password?: string; data?: Record<string, unknown> }) {
-        const payload = await readCurrentSessionPayload();
-        if (!payload) {
-          return { data: { user: null }, error: { message: "Unauthorized" } };
-        }
-
-        try {
-          if (password) {
-            const passwordHash = hashPassword(password);
-            await rawQuery(
-              `UPDATE public.users SET password_hash = $1, updated_at = now() WHERE id = $2`,
-              [passwordHash, payload.sub]
-            );
-          }
-          if (data && Object.keys(data).length > 0) {
-            await rawQuery(
-              `UPDATE public.users SET user_metadata = COALESCE(user_metadata, '{}'::jsonb) || $1::jsonb, updated_at = now() WHERE id = $2`,
-              [JSON.stringify(data), payload.sub]
-            );
-          }
-
-          const rows = await rawQuery<DbUserRow>(
-            `SELECT id, email, password_hash, role, user_metadata, app_metadata, created_at, updated_at
-             FROM public.users WHERE id = $1 LIMIT 1`,
-            [payload.sub]
-          );
-          const updatedUser = rows[0] ? rowToUser(rows[0]) : payloadToUser(payload);
-          await writeSessionCookie(updatedUser, { aal: payload.aal, nextAal: payload.nextAal });
-          return { data: { user: updatedUser }, error: null };
+          return { data: { user: normalizeBetterAuthUser(rows[0]) }, error: null };
         } catch (err) {
           return { data: { user: null }, error: toDbError(err) };
         }
       },
 
-      mfa: {
-        async getAuthenticatorAssuranceLevel() {
-          const payload = await readCurrentSessionPayload();
-          if (!payload) {
-            return { data: null, error: { message: "Not authenticated" } };
-          }
-          return {
-            data: {
-              currentLevel: payload.aal,
-              nextLevel: payload.nextAal,
-            },
-            error: null,
-          };
-        },
-
-        async listFactors() {
-          const payload = await readCurrentSessionPayload();
-          if (!payload) {
-            return { data: { totp: [] }, error: { message: "Not authenticated" } };
-          }
-          try {
-            const rows = await rawQuery<{
-              id: string;
-              friendly_name: string | null;
-              factor_type: string;
-              status: "verified" | "unverified";
-              created_at: string;
-            }>(
-              `SELECT id, friendly_name, factor_type, status, created_at
-               FROM public.user_mfa_factors
-               WHERE user_id = $1
-               ORDER BY created_at DESC`,
-              [payload.sub]
-            );
-            return { data: { totp: rows }, error: null };
-          } catch (err) {
-            return { data: { totp: [] }, error: toDbError(err) };
-          }
-        },
-
-        async enroll({
-          factorType = "totp",
-          friendlyName = "Authenticator app",
-        }: {
-          factorType?: string;
-          friendlyName?: string;
-        }) {
-          const payload = await readCurrentSessionPayload();
-          if (!payload) {
-            return { data: null, error: { message: "Not authenticated" } };
-          }
-          try {
-            const secret = generateTotpSecret();
-            const rows = await rawQuery<{ id: string }>(
-              `INSERT INTO public.user_mfa_factors (user_id, friendly_name, factor_type, secret, status)
-               VALUES ($1, $2, $3, $4, 'unverified')
-               RETURNING id`,
-              [payload.sub, friendlyName, factorType, secret]
-            );
-            const factorId = rows[0]?.id;
-            return {
-              data: {
-                id: factorId,
-                type: factorType,
-                totp: {
-                  qr_code: buildTotpQrSvgDataUri(payload.email, secret),
-                  secret,
-                },
-              },
-              error: null,
-            };
-          } catch (err) {
-            return { data: null, error: toDbError(err) };
-          }
-        },
-
-        async challengeAndVerify({ factorId, code }: { factorId: string; code: string }) {
-          const payload = await readCurrentSessionPayload();
-          if (!payload) {
-            return { data: null, error: { message: "Not authenticated" } };
-          }
-          try {
-            const rows = await rawQuery<{ id: string; secret: string; status: string }>(
-              `SELECT id, secret, status FROM public.user_mfa_factors WHERE id = $1 AND user_id = $2 LIMIT 1`,
-              [factorId, payload.sub]
-            );
-            const factor = rows[0];
-            if (!factor) {
-              return { data: null, error: { message: "Authenticator factor not found" } };
-            }
-            if (!verifyTotpCode(factor.secret, code)) {
-              return { data: null, error: { message: "Invalid verification code" } };
-            }
-
+      async updateProfile(userId: string, attrs: { name?: string }) {
+        try {
+          if (attrs.name !== undefined && attrs.name.trim()) {
             await rawQuery(
-              `UPDATE public.user_mfa_factors SET status = 'verified', updated_at = now() WHERE id = $1`,
-              [factor.id]
+              `UPDATE public."user" SET name = $1, "updatedAt" = now() WHERE id = $2`,
+              [attrs.name.trim(), userId]
             );
-
-            const user = payloadToUser(payload);
-            await writeSessionCookie(user, { aal: "aal2", nextAal: "aal2" });
-            return { data: { verified: true }, error: null };
-          } catch (err) {
-            return { data: null, error: toDbError(err) };
           }
-        },
-
-        async unenroll({ factorId }: { factorId: string }) {
-          const payload = await readCurrentSessionPayload();
-          if (!payload) {
-            return { data: null, error: { message: "Not authenticated" } };
-          }
-          try {
-            await rawQuery(
-              `DELETE FROM public.user_mfa_factors WHERE id = $1 AND user_id = $2`,
-              [factorId, payload.sub]
-            );
-            const stillHasMfa = await hasVerifiedMfaFactor(payload.sub);
-            const user = payloadToUser(payload);
-            await writeSessionCookie(user, {
-              aal: stillHasMfa ? payload.aal : "aal1",
-              nextAal: stillHasMfa ? "aal2" : "aal1",
-            });
-            return { data: { id: factorId }, error: null };
-          } catch (err) {
-            return { data: null, error: toDbError(err) };
-          }
-        },
+          return await this.getById(userId);
+        } catch (err) {
+          return { data: { user: null }, error: toDbError(err) };
+        }
       },
 
-      admin: {
-        async getUserById(userId: string) {
-          try {
-            const rows = await rawQuery<DbUserRow>(
-              `SELECT id, email, password_hash, role, user_metadata, app_metadata, created_at, updated_at
-               FROM public.users WHERE id = $1 LIMIT 1`,
-              [userId]
-            );
-            if (!rows[0]) {
-              return { data: { user: null }, error: { message: "User not found" } };
-            }
-            return { data: { user: rowToUser(rows[0]) }, error: null };
-          } catch (err) {
-            return { data: { user: null }, error: toDbError(err) };
-          }
-        },
-
-        async updateUserById(
-          userId: string,
-          attrs: {
-            app_metadata?: Record<string, unknown>;
-            user_metadata?: Record<string, unknown>;
-            role?: UserRole;
-          }
-        ) {
-          try {
-            if (attrs.app_metadata) {
-              await rawQuery(
-                `UPDATE public.users SET app_metadata = COALESCE(app_metadata, '{}'::jsonb) || $1::jsonb, updated_at = now() WHERE id = $2`,
-                [JSON.stringify(attrs.app_metadata), userId]
-              );
-            }
-            if (attrs.user_metadata) {
-              await rawQuery(
-                `UPDATE public.users SET user_metadata = COALESCE(user_metadata, '{}'::jsonb) || $1::jsonb, updated_at = now() WHERE id = $2`,
-                [JSON.stringify(attrs.user_metadata), userId]
-              );
-            }
-            if (attrs.role) {
-              await rawQuery(
-                `UPDATE public.users SET role = $1, updated_at = now() WHERE id = $2`,
-                [attrs.role, userId]
-              );
-            }
-            const rows = await rawQuery<DbUserRow>(
-              `SELECT id, email, password_hash, role, user_metadata, app_metadata, created_at, updated_at
-               FROM public.users WHERE id = $1 LIMIT 1`,
-              [userId]
-            );
-            return { data: { user: rows[0] ? rowToUser(rows[0]) : null }, error: null };
-          } catch (err) {
-            return { data: { user: null }, error: toDbError(err) };
-          }
-        },
+      async updateBilling(
+        userId: string,
+        attrs: {
+          plan: "starter" | "pro" | "team";
+          stripeCustomerId?: string | null;
+          stripeSubscriptionId?: string | null;
+        }
+      ) {
+        try {
+          await rawQuery(
+            `UPDATE public."user"
+             SET plan = $1,
+                 "stripeCustomerId" = COALESCE($2, "stripeCustomerId"),
+                 "stripeSubscriptionId" = $3,
+                 "updatedAt" = now()
+             WHERE id = $4`,
+            [
+              attrs.plan,
+              attrs.stripeCustomerId ?? null,
+              attrs.stripeSubscriptionId ?? null,
+              userId,
+            ]
+          );
+          return await this.getById(userId);
+        } catch (err) {
+          return { data: { user: null }, error: toDbError(err) };
+        }
       },
     },
   };
 }
 
-export type NeonServerClient = ReturnType<typeof createNeonServerClient>;
+export type NeonClient = ReturnType<typeof createNeonClient>;
+
+/**
+ * Admin Neon client for background jobs and webhooks (e.g. Stripe webhook and
+ * deadline reminder cron). Returns null only if DATABASE_URL is not configured.
+ */
+export function getNeonAdminClient(): NeonClient | null {
+  if (!isNeonConfigured()) {
+    return null;
+  }
+  return createNeonClient();
+}

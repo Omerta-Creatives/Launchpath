@@ -32,8 +32,8 @@ export async function GET(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "bookmarks:get");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -51,7 +51,7 @@ export async function GET(req: Request) {
   const from = (page - 1) * limit;
   const to = from + limit - 1;
 
-  const { data, error, count } = await supabase
+  const { data, error, count } = await db
     .from("saved_opportunities")
     .select(SELECT_COLUMNS, { count: "exact" })
     .eq("user_id", user.id)
@@ -84,8 +84,8 @@ export async function POST(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "bookmarks:post");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -116,7 +116,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("saved_opportunities")
     .insert({
       user_id: user.id,
@@ -138,7 +138,7 @@ export async function POST(req: Request) {
 
     if (isUniqueViolation(error)) {
       // Already saved — treat as idempotent success instead of an error.
-      const { data: existing } = await supabase
+      const { data: existing } = await db
         .from("saved_opportunities")
         .select(SELECT_COLUMNS)
         .eq("user_id", user.id)
@@ -168,8 +168,8 @@ export async function DELETE(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "bookmarks:delete");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -185,7 +185,7 @@ export async function DELETE(req: Request) {
   const opportunityId = sanitizeOpportunityId(searchParams.get("opportunityId"));
   const opportunityType = sanitizeOpportunityType(searchParams.get("opportunityType"));
 
-  let query = supabase.from("saved_opportunities").delete().eq("user_id", user.id);
+  let query = db.from("saved_opportunities").delete().eq("user_id", user.id);
 
   if (id) {
     query = query.eq("id", id);

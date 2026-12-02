@@ -35,16 +35,13 @@ function todayIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
-// GET /api/applications?page=&limit=&status=&sort=date|deadline&upcoming=1
-//   status   filter to one status (exact match)
-//   sort     "date" (newest first, default) or "deadline" (soonest first, nulls last)
-//   upcoming only open-status rows with a deadline on/after today, soonest first
+// GET /api/applications?page=&limit=&status=&type=&q=&sort=date|deadline&upcoming=1
 export async function GET(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "applications:get");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -57,8 +54,10 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const page = clampInt(searchParams.get("page"), 1, 1, 1000);
-  const limit = clampInt(searchParams.get("limit"), 20, 1, 100);
+  const limit = clampInt(searchParams.get("limit"), 20, 1, 500);
   const rawStatus = searchParams.get("status");
+  const rawType = searchParams.get("type");
+  const searchQuery = (searchParams.get("q") || "").trim().slice(0, 100);
   const upcoming = searchParams.get("upcoming") === "1";
   const sort: SortKey = searchParams.get("sort") === "deadline" || upcoming ? "deadline" : "date";
 
@@ -66,16 +65,30 @@ export async function GET(req: Request) {
     return apiError("Invalid status filter", { status: 422, headers: mergeHeaders(rateLimit.headers) });
   }
 
+  const typeFilter = rawType ? sanitizeOpportunityType(rawType) : null;
+  if (rawType && !typeFilter) {
+    return apiError("Invalid opportunity type filter", { status: 422, headers: mergeHeaders(rateLimit.headers) });
+  }
+
   const from = (page - 1) * limit;
   const to = from + limit - 1;
 
-  let query = supabase
+  let query = db
     .from("applications")
     .select(SELECT_COLUMNS, { count: "exact" })
     .eq("user_id", user.id);
 
   if (rawStatus) {
     query = query.eq("status", rawStatus);
+  }
+
+  if (typeFilter) {
+    query = query.eq("opportunity_type", typeFilter);
+  }
+
+  if (searchQuery) {
+    const escaped = searchQuery.replace(/[%_\\]/g, "\\$&");
+    query = query.ilike("program", `%${escaped}%`);
   }
 
   if (upcoming) {
@@ -124,8 +137,8 @@ export async function POST(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "applications:post");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -153,8 +166,6 @@ export async function POST(req: Request) {
   const resumeId = sanitizeRef(body.resumeId);
   const coverLetterId = sanitizeRef(body.coverLetterId);
 
-  // Optional: links this application back to the opportunity it came from
-  // (set when created via the "Apply" action on a job/scholarship/grant/admission card).
   const opportunityId = body.opportunityId != null ? sanitizeOpportunityId(body.opportunityId) : "";
   const opportunityType = body.opportunityType != null ? sanitizeOpportunityType(body.opportunityType) : null;
   const hasOpportunityLink = Boolean(opportunityId && opportunityType);
@@ -170,7 +181,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const planCheck = await checkPlanLimit(supabase, user, "applications");
+  const planCheck = await checkPlanLimit(db, user, "applications");
   if (!planCheck.ok) {
     return apiError(planCheck.message, { status: 402, headers: mergeHeaders(rateLimit.headers) }, {
       code: PLAN_LIMIT_ERROR_CODE,
@@ -180,7 +191,7 @@ export async function POST(req: Request) {
     });
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("applications")
     .insert({
       user_id: user.id,
@@ -201,14 +212,13 @@ export async function POST(req: Request) {
   if (error) {
     if (isLikelyMissingTable(error)) {
       return apiError(
-        "Applications table is missing. Create table `applications` to enable cloud persistence.",
+        "Applications table is missing. Run Neon schema migrations to enable cloud persistence.",
         { status: 501, headers: mergeHeaders(rateLimit.headers) }
       );
     }
 
     if (hasOpportunityLink && isUniqueViolation(error)) {
-      // Already applied to this opportunity — return the existing row instead of erroring.
-      const { data: existing } = await supabase
+      const { data: existing } = await db
         .from("applications")
         .select(SELECT_COLUMNS)
         .eq("user_id", user.id)

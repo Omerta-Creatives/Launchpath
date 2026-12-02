@@ -1,5 +1,5 @@
-import type { User } from "@/lib/auth-token";
-import type { NeonServerClient } from "@/lib/server/neon-db";
+import type { User } from "@/lib/auth-types";
+import type { NeonClient } from "@/lib/server/neon-db";
 import { isLikelyMissingTable } from "@/lib/server/settings";
 
 export type PlanKey = "starter" | "pro" | "team";
@@ -62,12 +62,12 @@ function startOfMonthIso() {
 }
 
 export async function countOwnedRows(
-  supabase: Pick<NeonServerClient, "from">,
+  db: Pick<NeonClient, "from">,
   table: string,
   userId: string,
   options?: { since?: string }
 ) {
-  let query = supabase.from(table).select("id", { count: "exact", head: true }).eq("user_id", userId);
+  let query = db.from(table).select("id", { count: "exact", head: true }).eq("user_id", userId);
   if (options?.since) query = query.gte("created_at", options.since);
 
   const { count, error } = await query;
@@ -80,10 +80,10 @@ export async function countOwnedRows(
 
 /** Cover letters are a monthly allowance; everything else is a running total. */
 export async function countCoverLettersThisMonth(
-  supabase: Pick<NeonServerClient, "from">,
+  db: Pick<NeonClient, "from">,
   userId: string
 ) {
-  return countOwnedRows(supabase, "cover_letters", userId, { since: startOfMonthIso() });
+  return countOwnedRows(db, "cover_letters", userId, { since: startOfMonthIso() });
 }
 
 export type LimitKey = keyof PlanLimits;
@@ -104,7 +104,7 @@ const LIMIT_LABEL: Record<LimitKey, string> = {
  * `key` would exceed the caller's plan. Routes turn that into a 402.
  */
 export async function checkPlanLimit(
-  supabase: Pick<NeonServerClient, "from">,
+  db: Pick<NeonClient, "from">,
   user: User,
   key: LimitKey
 ): Promise<PlanLimitCheck> {
@@ -113,8 +113,8 @@ export async function checkPlanLimit(
 
   const used =
     key === "coverLettersPerMonth"
-      ? await countCoverLettersThisMonth(supabase, user.id)
-      : await countOwnedRows(supabase, key, user.id);
+      ? await countCoverLettersThisMonth(db, user.id)
+      : await countOwnedRows(db, key, user.id);
 
   if (used >= limit) {
     return {

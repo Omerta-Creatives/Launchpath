@@ -1,12 +1,12 @@
 import type Stripe from "stripe";
 import { apiError, apiSuccess } from "@/lib/server/api";
 import { getStripe } from "@/lib/server/stripe";
-import { getSupabaseAdminClient } from "@/lib/server/supabase-admin";
+import { getNeonAdminClient } from "@/lib/server/neon-db";
 import { logger } from "@/lib/logger";
 import type { PlanKey } from "@/lib/server/plans";
 
 // Stripe → LaunchPath. Verifies the signature, then mirrors subscription state
-// into auth app_metadata: { plan, stripe_customer_id, stripe_subscription_id }.
+// into users.app_metadata: { plan, stripe_customer_id, stripe_subscription_id }.
 // app_metadata is server-writable only, so users cannot grant themselves a plan.
 
 const ACTIVE_STATUSES = new Set<Stripe.Subscription.Status>(["active", "trialing", "past_due"]);
@@ -16,21 +16,13 @@ async function setPlan(
   plan: PlanKey,
   extra: { customerId?: string | null; subscriptionId?: string | null }
 ) {
-  const admin = getSupabaseAdminClient();
+  const admin = getNeonAdminClient();
   if (!admin) throw new Error("DATABASE_URL is not configured");
 
-  const { data: current } = await admin.auth.admin.getUserById(userId);
-  const existing = (current?.user?.app_metadata || {}) as Record<string, unknown>;
-
-  const { error } = await admin.auth.admin.updateUserById(userId, {
-    app_metadata: {
-      ...existing,
-      plan,
-      ...(extra.customerId ? { stripe_customer_id: extra.customerId } : {}),
-      ...(extra.subscriptionId !== undefined
-        ? { stripe_subscription_id: extra.subscriptionId }
-        : {}),
-    },
+  const { error } = await admin.users.updateBilling(userId, {
+    plan,
+    stripeCustomerId: extra.customerId,
+    stripeSubscriptionId: extra.subscriptionId ?? null,
   });
   if (error) throw error;
 }
@@ -91,12 +83,11 @@ export async function POST(req: Request) {
       }
 
       default:
-        // Other events are acknowledged but ignored.
         break;
     }
   } catch (error) {
     logger.error("Stripe webhook handling failed", { type: event.type, error });
-    // 500 makes Stripe retry, which is what we want for transient Supabase errors.
+    // 500 makes Stripe retry on transient database errors.
     return apiError("Webhook handler failed", 500);
   }
 

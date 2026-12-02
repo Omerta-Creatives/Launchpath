@@ -1,6 +1,5 @@
--- LaunchPath Full Neon Postgres Schema
--- Replaces Supabase Auth + Database completely with native Neon Postgres tables.
--- Safe to run multiple times (idempotent).
+-- LaunchPath Full Neon Postgres Schema (Better Auth + Workspace + 2027 Opportunity Catalog)
+-- Safe to run multiple times on a fresh Neon branch (idempotent).
 
 create extension if not exists "pgcrypto";
 
@@ -15,63 +14,89 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- 0) USERS, MFA FACTORS & PASSWORD RESET TOKENS (Native Neon Auth)
+-- 0) BETTER AUTH CORE TABLES
 -- ---------------------------------------------------------------------------
-create table if not exists public.users (
-  id uuid primary key default gen_random_uuid(),
-  email text unique not null,
-  password_hash text not null,
+create table if not exists public."user" (
+  id text primary key,
+  name text not null,
+  email text not null unique,
+  "emailVerified" boolean not null default false,
+  image text,
+  "createdAt" timestamptz not null default now(),
+  "updatedAt" timestamptz not null default now(),
+  "twoFactorEnabled" boolean default false,
   role text not null default 'user'
-    constraint users_role_check check (role in ('user', 'admin', 'superadmin')),
-  user_metadata jsonb not null default '{}'::jsonb,
-  app_metadata jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+    constraint better_auth_user_role_check check (role in ('user', 'admin', 'superadmin')),
+  plan text not null default 'starter'
+    constraint better_auth_user_plan_check check (plan in ('starter', 'pro', 'team')),
+  "stripeCustomerId" text,
+  "stripeSubscriptionId" text
 );
 
-create index if not exists users_email_idx on public.users (lower(email));
+create index if not exists better_auth_user_email_idx on public."user" (lower(email));
 
-drop trigger if exists set_users_updated_at on public.users;
-create trigger set_users_updated_at
-before update on public.users
-for each row
-execute function public.set_updated_at();
+create table if not exists public."session" (
+  id text primary key,
+  "expiresAt" timestamptz not null,
+  token text not null unique,
+  "createdAt" timestamptz not null default now(),
+  "updatedAt" timestamptz not null default now(),
+  "ipAddress" text,
+  "userAgent" text,
+  "userId" text not null references public."user"(id) on delete cascade
+);
 
-create table if not exists public.user_mfa_factors (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
-  friendly_name text default 'Authenticator app',
-  factor_type text not null default 'totp',
+create index if not exists better_auth_session_user_idx on public."session" ("userId");
+
+create table if not exists public."account" (
+  id text primary key,
+  "accountId" text not null,
+  "providerId" text not null,
+  "userId" text not null references public."user"(id) on delete cascade,
+  "accessToken" text,
+  "refreshToken" text,
+  "idToken" text,
+  "accessTokenExpiresAt" timestamptz,
+  "refreshTokenExpiresAt" timestamptz,
+  scope text,
+  password text,
+  "createdAt" timestamptz not null default now(),
+  "updatedAt" timestamptz not null default now()
+);
+
+create index if not exists better_auth_account_user_idx on public."account" ("userId");
+create unique index if not exists better_auth_account_provider_uidx
+  on public."account" ("providerId", "accountId");
+
+create table if not exists public."verification" (
+  id text primary key,
+  identifier text not null,
+  value text not null,
+  "expiresAt" timestamptz not null,
+  "createdAt" timestamptz not null default now(),
+  "updatedAt" timestamptz not null default now()
+);
+
+create index if not exists better_auth_verification_identifier_idx
+  on public."verification" (identifier);
+
+create table if not exists public."twoFactor" (
+  id text primary key,
   secret text not null,
-  status text not null default 'unverified'
-    constraint user_mfa_factors_status_check check (status in ('unverified', 'verified')),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  "backupCodes" text not null,
+  "userId" text not null references public."user"(id) on delete cascade,
+  verified boolean default true,
+  "failedVerificationCount" integer default 0,
+  "lockedUntil" timestamptz
 );
 
-create index if not exists user_mfa_factors_user_idx on public.user_mfa_factors (user_id);
-
-drop trigger if exists set_user_mfa_factors_updated_at on public.user_mfa_factors;
-create trigger set_user_mfa_factors_updated_at
-before update on public.user_mfa_factors
-for each row
-execute function public.set_updated_at();
-
-create table if not exists public.password_reset_tokens (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
-  token_hash text not null unique,
-  expires_at timestamptz not null,
-  created_at timestamptz not null default now()
-);
-
-create index if not exists password_reset_tokens_user_idx on public.password_reset_tokens (user_id);
+create index if not exists better_auth_two_factor_user_idx on public."twoFactor" ("userId");
 
 -- ---------------------------------------------------------------------------
 -- 1) USER SETTINGS
 -- ---------------------------------------------------------------------------
 create table if not exists public.user_settings (
-  user_id uuid primary key references public.users(id) on delete cascade,
+  user_id text primary key references public."user"(id) on delete cascade,
   data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -92,7 +117,7 @@ execute function public.set_updated_at();
 -- ---------------------------------------------------------------------------
 create table if not exists public.resumes (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
+  user_id text not null references public."user"(id) on delete cascade,
   title text not null default 'Untitled Resume',
   data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
@@ -114,7 +139,7 @@ execute function public.set_updated_at();
 -- ---------------------------------------------------------------------------
 create table if not exists public.cover_letters (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
+  user_id text not null references public."user"(id) on delete cascade,
   company_name text not null default '',
   position text not null default '',
   tone text not null default 'professional',
@@ -144,7 +169,7 @@ execute function public.set_updated_at();
 -- ---------------------------------------------------------------------------
 create table if not exists public.applications (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
+  user_id text not null references public."user"(id) on delete cascade,
   program text not null,
   status text not null default 'Pending Review',
   date date not null default current_date,
@@ -196,7 +221,7 @@ execute function public.set_updated_at();
 -- ---------------------------------------------------------------------------
 create table if not exists public.interviews (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
+  user_id text not null references public."user"(id) on delete cascade,
   candidate text not null,
   position text not null,
   date date not null default current_date,
@@ -204,6 +229,9 @@ create table if not exists public.interviews (
   application_id uuid references public.applications(id) on delete set null,
   notes text not null default '',
   location text not null default '',
+  interviewer text not null default '',
+  round_type text not null default 'Behavioral',
+  prep_questions jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint interviews_status_check
@@ -229,7 +257,7 @@ execute function public.set_updated_at();
 -- ---------------------------------------------------------------------------
 create table if not exists public.saved_opportunities (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
+  user_id text not null references public."user"(id) on delete cascade,
   opportunity_id text not null,
   opportunity_type text not null,
   title text not null default '',
@@ -251,7 +279,7 @@ create index if not exists saved_opportunities_user_created_at_idx
 -- ---------------------------------------------------------------------------
 create table if not exists public.essays (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
+  user_id text not null references public."user"(id) on delete cascade,
   application_id uuid references public.applications(id) on delete set null,
   title text not null default 'Untitled essay',
   prompt text not null default '',
@@ -283,7 +311,7 @@ execute function public.set_updated_at();
 -- ---------------------------------------------------------------------------
 create table if not exists public.recommenders (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.users(id) on delete cascade,
+  user_id text not null references public."user"(id) on delete cascade,
   application_id uuid references public.applications(id) on delete set null,
   name text not null,
   email text not null default '',
@@ -307,5 +335,57 @@ create index if not exists recommenders_user_application_idx
 drop trigger if exists set_recommenders_updated_at on public.recommenders;
 create trigger set_recommenders_updated_at
 before update on public.recommenders
+for each row
+execute function public.set_updated_at();
+
+-- ---------------------------------------------------------------------------
+-- 9) CONTACT MESSAGES
+-- ---------------------------------------------------------------------------
+create table if not exists public.contact_messages (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  email text not null,
+  topic text not null default 'General',
+  message text not null,
+  user_id text references public."user"(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists contact_messages_created_at_idx
+  on public.contact_messages (created_at desc);
+
+-- ---------------------------------------------------------------------------
+-- 10) OPPORTUNITY CATALOG (2027 Scholarships, Admissions, Grants, Jobs)
+-- ---------------------------------------------------------------------------
+create table if not exists public.opportunity_catalog (
+  id text primary key,
+  opportunity_type text not null
+    constraint opportunity_catalog_type_check
+      check (opportunity_type in ('scholarship', 'grant', 'job', 'admission')),
+  title text not null,
+  subtitle text not null default '',
+  country text not null default '',
+  deadline text,
+  amount text,
+  coverage text,
+  level text,
+  duration text,
+  eligibility text,
+  requirements text,
+  description text not null default '',
+  link text not null default '',
+  fields jsonb not null default '[]'::jsonb,
+  extra_links jsonb not null default '[]'::jsonb,
+  source text not null default '2027 Directory',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists opportunity_catalog_type_idx
+  on public.opportunity_catalog (opportunity_type);
+
+drop trigger if exists set_opportunity_catalog_updated_at on public.opportunity_catalog;
+create trigger set_opportunity_catalog_updated_at
+before update on public.opportunity_catalog
 for each row
 execute function public.set_updated_at();

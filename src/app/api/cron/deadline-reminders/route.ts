@@ -1,5 +1,5 @@
 import { apiError, apiSuccess } from "@/lib/server/api";
-import { getSupabaseAdminClient } from "@/lib/server/supabase-admin";
+import { getNeonAdminClient } from "@/lib/server/neon-db";
 import { escapeHtml, isEmailConfigured, sendEmail } from "@/lib/server/email";
 import { APPLICATION_OPEN_STATUSES } from "@/lib/server/applications";
 import { logger } from "@/lib/logger";
@@ -48,7 +48,7 @@ export async function GET(req: Request) {
     return apiError("Unauthorized", 401);
   }
 
-  const admin = getSupabaseAdminClient();
+  const admin = getNeonAdminClient();
   if (!admin) {
     return apiError("DATABASE_URL is not configured", 501);
   }
@@ -104,7 +104,7 @@ export async function GET(req: Request) {
       continue;
     }
 
-    const { data: userData, error: userError } = await admin.auth.admin.getUserById(userId);
+    const { data: userData, error: userError } = await admin.users.getById(userId);
     const email = userData?.user?.email;
     if (userError || !email) {
       skipped += 1;

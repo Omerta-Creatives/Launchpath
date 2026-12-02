@@ -9,9 +9,10 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     env:
-      # Placeholders so `next build` can prerender; no real project is contacted.
-      NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+      # Placeholders so `next build` can prerender without contacting a live Neon branch.
+      DATABASE_URL: postgresql://placeholder:placeholder@ep-placeholder.us-east-2.aws.neon.tech/neondb?sslmode=require
+      BETTER_AUTH_SECRET: launchpath-ci-placeholder-secret-32-chars-min
+      BETTER_AUTH_URL: http://localhost:3000
       NEXT_PUBLIC_BASE_URL: http://localhost:3000
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +23,7 @@ jobs:
           cache: npm
 
       - name: Install
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: Lint
         run: npm run lint

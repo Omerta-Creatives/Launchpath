@@ -30,8 +30,8 @@ export async function GET(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "applications:stats");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -42,7 +42,7 @@ export async function GET(req: Request) {
   });
   if (!rateLimit.ok) return rateLimit.response;
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("applications")
     .select("status, opportunity_type, date")
     .eq("user_id", user.id)
