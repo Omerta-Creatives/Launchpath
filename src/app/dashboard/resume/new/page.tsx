@@ -3,15 +3,17 @@
 import { useState, lazy, Suspense } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { handlePlanLimit } from "@/lib/plan-limit";
 import { useRouter } from "next/navigation";
 import { ResumeFormData } from "@/types/resume";
 import { PageHeader } from "@/components/dashboard/PageHeader";
 import { StepProgress } from "@/components/resume/StepProgress";
+import ResumePreview from "@/components/resume/ResumePreview";
 import { Skeleton } from "@/components/ui/skeleton";
-import { FileText } from "lucide-react";
+import { FileText, Save } from "lucide-react";
 
-// Lazy load form components for better performance
 const PersonalInfoForm = lazy(() => import("@/components/resume/forms/PersonalInfoForm"));
 const EducationForm = lazy(() => import("@/components/resume/forms/EducationForm"));
 const SkillsForm = lazy(() => import("@/components/resume/forms/SkillsForm"));
@@ -98,7 +100,8 @@ export default function NewResumePage() {
 
   const saveResume = async () => {
     if (!formData.personalInfo?.name || !formData.personalInfo?.email) {
-      toast.error("Please add your name and email before saving.");
+      toast.error("Please add your name and email in Step 01 before saving.");
+      setStep(1);
       return;
     }
 
@@ -111,7 +114,9 @@ export default function NewResumePage() {
       });
       const payload = await res.json().catch(() => null);
       if (!res.ok) {
-        if (!handlePlanLimit(res.status, payload)) toast.error(payload?.error || "Failed to save resume");
+        if (!handlePlanLimit(res.status, payload)) {
+          toast.error(payload?.error || "Failed to save resume");
+        }
         return;
       }
 
@@ -128,35 +133,73 @@ export default function NewResumePage() {
   const totalSteps = steps.length;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8">
+    <div className="mx-auto max-w-6xl space-y-8">
       <PageHeader
         icon={FileText}
         title="Create New Resume"
-        description="Fill in each section — you can always come back and edit later."
+        description="Build your master or role-specific resume with live ATS readiness scoring."
+        action={
+          <Button onClick={saveResume} disabled={saving}>
+            <Save className="h-4 w-4" />
+            {saving ? "Saving..." : "Save Resume"}
+          </Button>
+        }
       />
 
-      <div className="surface-panel space-y-6 p-6 sm:p-8">
-        <StepProgress step={step} totalSteps={totalSteps} />
+      <div className="grid gap-6 lg:grid-cols-[1.08fr_0.92fr] lg:items-start">
+        <div className="surface-panel space-y-6 p-6 sm:p-8">
+          <div className="space-y-1.5">
+            <Label htmlFor="resume-title" className="text-xs text-muted-foreground">
+              Resume Version Title
+            </Label>
+            <Input
+              id="resume-title"
+              placeholder="e.g. Master Academic CV · 2027 Scholarships"
+              value={formData.title || ""}
+              onChange={(e) => updateSection("title", e.target.value)}
+            />
+          </div>
 
-        {steps[step - 1]?.content}
+          <StepProgress step={step} totalSteps={totalSteps} onStepClick={setStep} />
 
-        <div className="flex justify-between">
-          {step > 1 && (
-            <Button variant="outline" onClick={() => setStep(step - 1)}>
-              Previous
-            </Button>
-          )}
-          <div className="ml-auto">
-            {step < totalSteps ? (
-              <Button onClick={() => setStep((prev) => Math.min(prev + 1, totalSteps))}>
-                Next
+          {steps[step - 1]?.content}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            {step > 1 ? (
+              <Button variant="outline" onClick={() => setStep(step - 1)}>
+                Previous
               </Button>
             ) : (
-              <Button onClick={saveResume} disabled={saving}>
-                {saving ? "Saving..." : "Save Resume"}
-              </Button>
+              <span />
             )}
+            <div className="flex items-center gap-2">
+              {step < totalSteps && (
+                <Button variant="outline" onClick={saveResume} disabled={saving}>
+                  Save draft
+                </Button>
+              )}
+              {step < totalSteps ? (
+                <Button onClick={() => setStep((prev) => Math.min(prev + 1, totalSteps))}>
+                  Next section
+                </Button>
+              ) : (
+                <Button onClick={saveResume} disabled={saving}>
+                  {saving ? "Saving..." : "Save Resume"}
+                </Button>
+              )}
+            </div>
           </div>
+        </div>
+
+        <div className="lg:sticky lg:top-24">
+          <ResumePreview
+            title={formData.title}
+            personalInfo={formData.personalInfo}
+            education={formData.education}
+            workExperience={formData.experience}
+            skills={formData.skills}
+            achievements={formData.achievements}
+          />
         </div>
       </div>
     </div>

@@ -1,6 +1,8 @@
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
-import type { User } from "@/lib/auth-token";
-import { createServerSupabaseClient } from "@/lib/supabase-server";
+import { auth } from "@/lib/auth";
+import { normalizeBetterAuthUser, type User } from "@/lib/auth-types";
+import { createNeonClient } from "@/lib/server/neon-db";
 
 type JsonInit = number | ResponseInit;
 
@@ -97,10 +99,6 @@ export function normalizeQuery(raw: string | null, maxLength = 120) {
   return (raw || "").trim().toLowerCase().slice(0, maxLength);
 }
 
-// Cheap, IP-keyed gate applied BEFORE requireApiUser() on authenticated routes.
-// Prevents unauthenticated/garbage-token traffic from hammering Supabase's
-// auth.getUser() with unlimited requests before the per-user limit (which
-// needs a resolved user id) ever gets a chance to apply.
 export function applyPreAuthRateLimit(request: Request, route: string) {
   return applyRateLimit({
     request,
@@ -110,32 +108,42 @@ export function applyPreAuthRateLimit(request: Request, route: string) {
   });
 }
 
-export async function requireApiUser() {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
+export type RequireApiUserResult =
+  | { db: ReturnType<typeof createNeonClient>; user: User; errorResponse: null }
+  | { db: ReturnType<typeof createNeonClient>; user: null; errorResponse: NextResponse };
 
-  if (error || !user) {
+export async function requireApiUser(): Promise<RequireApiUserResult> {
+  const db = createNeonClient();
+
+  try {
+    const reqHeaders = await headers();
+    const sessionData = await auth.api.getSession({ headers: reqHeaders });
+
+    if (!sessionData?.user || !sessionData?.session) {
+      return {
+        db,
+        user: null,
+        errorResponse: apiError("Unauthorized", 401),
+      };
+    }
+
+    const user = normalizeBetterAuthUser(sessionData.user);
     return {
-      supabase,
-      user: null as User | null,
+      db,
+      user,
+      errorResponse: null,
+    };
+  } catch {
+    return {
+      db,
+      user: null,
       errorResponse: apiError("Unauthorized", 401),
     };
   }
-
-  return {
-    supabase,
-    user,
-    errorResponse: null,
-  };
 }
 
 function maybeSweepRateLimitBuckets(now: number) {
   rateLimitChecks += 1;
-
-  // Periodically drop stale keys so the in-memory map does not grow forever.
   if (rateLimitChecks % 200 !== 0) return;
 
   for (const [key, stamps] of requestBuckets.entries()) {
@@ -210,9 +218,9 @@ function toRateLimitHeaders(result: RateLimitResult) {
 
 export function mergeHeaders(...headerSets: Array<HeadersInit | undefined>) {
   const merged = new Headers();
-  for (const headers of headerSets) {
-    if (!headers) continue;
-    const current = new Headers(headers);
+  for (const h of headerSets) {
+    if (!h) continue;
+    const current = new Headers(h);
     current.forEach((value, key) => {
       merged.set(key, value);
     });
@@ -231,16 +239,16 @@ export function applyRateLimit({
   const actor = userId ? `user:${userId}` : `ip:${getClientIp(request)}`;
   const key = ["ratelimit", route, actor, keySuffix || ""].filter(Boolean).join(":");
   const result = checkRateLimit({ key, limit, windowMs });
-  const headers = toRateLimitHeaders(result);
+  const rateHeaders = toRateLimitHeaders(result);
 
   if (!result.allowed) {
-    headers.set("Retry-After", String(result.retryAfterSeconds));
+    rateHeaders.set("Retry-After", String(result.retryAfterSeconds));
     return {
       ok: false,
       result,
       response: apiError(
         "Rate limit exceeded. Try again later.",
-        { status: 429, headers },
+        { status: 429, headers: rateHeaders },
         {
           route,
           limit: result.limit,
@@ -252,7 +260,7 @@ export function applyRateLimit({
 
   return {
     ok: true,
-    headers,
+    headers: rateHeaders,
     result,
   };
 }

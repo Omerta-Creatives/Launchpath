@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   if (!preAuth.ok) return preAuth.response;
 
   const { user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,

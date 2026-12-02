@@ -9,19 +9,19 @@ export function Footer() {
         <div className="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr]">
           <div className="max-w-sm space-y-3.5">
             <div className="flex items-center gap-2.5">
-              <span className="flex size-8 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#3B82F6,#10B981)] font-display text-xs font-bold text-slate-950">
+              <span className="flex size-8 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#3B82F6,#10B981)] font-display text-xs font-bold text-white">
                 LP
               </span>
               <span className="font-display text-base font-semibold tracking-tight text-foreground">
                 LaunchPath
               </span>
               <Badge variant="outline" className="font-mono text-[10px]">
-                v1.0
+                2027 Edition
               </Badge>
             </div>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              The calm operating system for scholarships, research grants, jobs,
-              admissions, resumes, and AI-assisted application workflows.
+              The calm operating system for 2027 scholarships, research grants, jobs,
+              graduate admissions, resumes, and AI-assisted application workflows.
             </p>
           </div>
 
@@ -89,7 +89,7 @@ export function Footer() {
             © {new Date().getFullYear()} LaunchPath. Engineered for calmer, high-velocity application pipelines.
           </p>
           <p className="font-mono text-[11px] text-muted-foreground/80">
-            Neon Serverless Postgres · TOTP MFA · AI Studio
+            Neon Serverless Postgres · Better Auth 2FA · 2027 Directory
           </p>
         </div>
       </div>

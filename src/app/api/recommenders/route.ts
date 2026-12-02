@@ -22,8 +22,8 @@ export async function GET(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "recommenders:get");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -38,7 +38,7 @@ export async function GET(req: Request) {
   const limit = clampInt(searchParams.get("limit"), 100, 1, 200);
   const applicationId = sanitizeRecommenderApplicationRef(searchParams.get("applicationId"));
 
-  let query = supabase
+  let query = db
     .from("recommenders")
     .select(RECOMMENDER_SELECT_COLUMNS)
     .eq("user_id", user.id)
@@ -63,8 +63,8 @@ export async function POST(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "recommenders:post");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -88,7 +88,7 @@ export async function POST(req: Request) {
     return apiError("Name is required", { status: 422, headers: mergeHeaders(rateLimit.headers) });
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("recommenders")
     .insert({
       user_id: user.id,

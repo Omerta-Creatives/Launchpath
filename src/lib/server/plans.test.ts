@@ -1,16 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import type { User } from "@/lib/auth-token";
-import type { NeonServerClient } from "@/lib/server/neon-db";
+import type { User } from "@/lib/auth-types";
+import type { NeonClient } from "@/lib/server/neon-db";
 import { PLAN_LIMITS, checkPlanLimit, resolvePlan } from "./plans";
 
 function fakeUser(appPlan?: string, userPlan?: string, role: User["role"] = "user"): User {
   return {
     id: "user-1",
     email: "user@example.com",
+    name: "Test User",
+    emailVerified: true,
     role,
+    plan: role === "superadmin" ? "team" : "starter",
     app_metadata: appPlan ? { plan: appPlan } : {},
     user_metadata: userPlan ? { plan: userPlan } : {},
-    aud: "authenticated",
     created_at: "2026-01-01T00:00:00Z",
   };
 }
@@ -24,7 +26,7 @@ function fakeDb(count: number, error: { code?: string; message: string } | null 
     gte: vi.fn(() => chain),
     then: result.then.bind(result),
   };
-  return { from: vi.fn(() => chain) } as unknown as Pick<NeonServerClient, "from">;
+  return { from: vi.fn(() => chain) } as unknown as Pick<NeonClient, "from">;
 }
 
 describe("resolvePlan", () => {

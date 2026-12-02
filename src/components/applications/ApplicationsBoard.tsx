@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ExternalLink, FileText, GripVertical, Mail, Pencil } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, FileText, GripVertical, Mail, Pencil } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,7 @@ export type BoardApplication = {
   url: string;
   resume_id: string | null;
   cover_letter_id: string | null;
+  opportunity_type?: string | null;
 };
 
 const COLUMN_TONE: Record<ApplicationStatus, string> = {
@@ -30,11 +31,6 @@ const COLUMN_TONE: Record<ApplicationStatus, string> = {
   Withdrawn: "border-t-border/90",
 };
 
-/**
- * Kanban view of the pipeline. Uses native HTML5 drag and drop (no library)
- * so it works on desktop; on touch devices the status select on each card in
- * the grid view remains the way to move applications.
- */
 export function ApplicationsBoard({
   applications,
   onMove,
@@ -64,16 +60,25 @@ export function ApplicationsBoard({
     setOverColumn(null);
   };
 
+  const stepStage = (app: BoardApplication, delta: -1 | 1) => {
+    const idx = APPLICATION_STATUSES.indexOf(app.status);
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < APPLICATION_STATUSES.length) {
+      onMove(app.id, APPLICATION_STATUSES[nextIdx]);
+    }
+  };
+
   return (
     <div className="-mx-4 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-      <div className="flex min-w-max gap-3.5">
-        {APPLICATION_STATUSES.map((status) => {
+      <div className="flex min-w-max gap-3.5" role="region" aria-label="Application pipeline stages">
+        {APPLICATION_STATUSES.map((status, stageIdx) => {
           const items = byStatus.get(status) || [];
           const isOver = overColumn === status;
 
           return (
             <section
               key={status}
+              aria-label={`${status} (${items.length})`}
               onDragOver={(e) => {
                 e.preventDefault();
                 if (overColumn !== status) setOverColumn(status);
@@ -84,13 +89,13 @@ export function ApplicationsBoard({
                 handleDrop(status);
               }}
               className={cn(
-                "flex w-[264px] shrink-0 flex-col rounded-2xl border border-border/80 border-t-[3px] bg-card/65 p-3 transition-[background-color,box-shadow,border-color] duration-160 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                "flex w-[268px] shrink-0 flex-col rounded-2xl border border-border/80 border-t-[3px] bg-card/65 p-3 transition-[background-color,box-shadow,border-color] duration-160 ease-[cubic-bezier(0.23,1,0.32,1)]",
                 COLUMN_TONE[status],
                 isOver && "bg-primary/6 ring-2 ring-primary/35"
               )}
             >
               <header className="flex items-center justify-between px-1.5 pb-3">
-                <h3 className="text-xs font-semibold tracking-tight">{status}</h3>
+                <h2 className="text-xs font-semibold tracking-tight">{status}</h2>
                 <Badge variant="secondary" className="font-mono text-[10px] tabular-nums">
                   {items.length}
                 </Badge>
@@ -116,16 +121,21 @@ export function ApplicationsBoard({
                       setOverColumn(null);
                     }}
                     className={cn(
-                      "group cursor-grab rounded-xl border border-border/80 bg-background/80 p-3 shadow-2xs scale-100 transition-[opacity,scale,border-color,box-shadow] duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-border active:cursor-grabbing active:scale-[0.98]",
-                      (dragId === app.id || movingId === app.id) && "opacity-50 scale-[0.97]"
+                      "group cursor-grab rounded-xl border border-border/80 bg-background/85 p-3 shadow-2xs transition-[opacity,border-color,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-primary/35 active:cursor-grabbing",
+                      (dragId === app.id || movingId === app.id) && "opacity-50"
                     )}
                   >
                     <div className="flex items-start gap-2">
-                      <GripVertical className="mt-0.5 size-4 shrink-0 text-muted-foreground/60" />
+                      <GripVertical className="mt-0.5 size-4 shrink-0 text-muted-foreground/60" aria-hidden />
                       <div className="min-w-0 flex-1">
                         <p className="line-clamp-2 text-xs font-semibold leading-snug">{app.program}</p>
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
                           <DeadlineBadge value={app.deadline} />
+                          {app.opportunity_type && (
+                            <Badge variant="outline" className="px-1.5 py-0 text-[10px] capitalize">
+                              {app.opportunity_type}
+                            </Badge>
+                          )}
                           {app.resume_id && (
                             <span title="Resume attached" className="text-muted-foreground">
                               <FileText className="size-3.5" />
@@ -138,35 +148,53 @@ export function ApplicationsBoard({
                           )}
                         </div>
                       </div>
-                      <div className="flex shrink-0 flex-col gap-0.5 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:opacity-100">
+                      <div className="flex shrink-0 flex-col gap-0.5 opacity-100 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon-sm"
-                          aria-label="Edit"
+                          size="icon-xs"
+                          aria-label={`Edit ${app.program}`}
                           onClick={() => onEdit(app)}
-                          className="size-7"
                         >
                           <Pencil className="size-3" />
                         </Button>
                         {app.url && (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            asChild
-                            className="size-7"
-                          >
+                          <Button variant="ghost" size="icon-xs" asChild>
                             <a
                               href={app.url}
                               target="_blank"
                               rel="noreferrer"
-                              aria-label="Open link"
+                              aria-label={`Open link for ${app.program}`}
                             >
                               <ExternalLink className="size-3" />
                             </a>
                           </Button>
                         )}
                       </div>
+                    </div>
+
+                    <div className="mt-2.5 flex items-center justify-between border-t border-border/50 pt-2 opacity-100 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        disabled={stageIdx === 0 || movingId === app.id}
+                        aria-label={`Move ${app.program} to ${APPLICATION_STATUSES[stageIdx - 1] || "previous stage"}`}
+                        onClick={() => stepStage(app, -1)}
+                      >
+                        <ArrowLeft className="size-3" />
+                      </Button>
+                      <span className="font-mono text-[10px] text-muted-foreground">{app.date}</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        disabled={stageIdx === APPLICATION_STATUSES.length - 1 || movingId === app.id}
+                        aria-label={`Move ${app.program} to ${APPLICATION_STATUSES[stageIdx + 1] || "next stage"}`}
+                        onClick={() => stepStage(app, 1)}
+                      >
+                        <ArrowRight className="size-3" />
+                      </Button>
                     </div>
                   </article>
                 ))}

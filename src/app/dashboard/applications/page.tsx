@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Briefcase,
+  Download,
   ExternalLink,
   FileText,
   KanbanSquare,
@@ -13,6 +14,7 @@ import {
   Mail,
   Pencil,
   Plus,
+  Search,
   Trash2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -44,9 +46,10 @@ import { EmptyState } from "@/components/dashboard/EmptyState";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { DeadlineBadge } from "@/components/dashboard/DeadlineBadge";
 import { ApplicationsBoard } from "@/components/applications/ApplicationsBoard";
-import { useSupabase } from "@/providers/SupabaseProvider";
+import { useAuth } from "@/providers/AuthProvider";
 import { handlePlanLimit } from "@/lib/plan-limit";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/server/applications";
+import type { OpportunityType } from "@/lib/types";
 
 type Application = {
   id: string;
@@ -63,7 +66,6 @@ type Application = {
 };
 
 type DocOption = { id: string; title: string };
-
 type SortKey = "date" | "deadline";
 type ViewMode = "grid" | "board";
 
@@ -71,10 +73,17 @@ const NONE = "__none__";
 const VIEW_STORAGE_KEY = "launchpath:applications:view";
 const PAGE_SIZE = 12;
 
+const TRACK_OPTIONS: { value: OpportunityType | "all"; label: string }[] = [
+  { value: "all", label: "All tracks" },
+  { value: "scholarship", label: "Scholarships" },
+  { value: "grant", label: "Grants" },
+  { value: "job", label: "Jobs" },
+  { value: "admission", label: "Admissions" },
+];
+
 function coverLetterHref(app: Application) {
   if (app.cover_letter_id) return `/dashboard/cover-letter/${app.cover_letter_id}`;
   const params = new URLSearchParams({ applicationId: app.id });
-  // "Title @ Company" is how job applications are named by the Apply action.
   const [position, company] = app.program.split(" @ ");
   if (company) {
     params.set("company", company.trim());
@@ -85,8 +94,13 @@ function coverLetterHref(app: Application) {
   return `/dashboard/cover-letter?${params.toString()}`;
 }
 
+function escapeCsvCell(val: string | null | undefined) {
+  const s = (val ?? "").replace(/"/g, '""');
+  return `"${s}"`;
+}
+
 export default function ApplicationsPage() {
-  const { supabase, user } = useSupabase();
+  const { user } = useAuth();
 
   const [applications, setApplications] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
@@ -96,9 +110,11 @@ export default function ApplicationsPage() {
   const [total, setTotal] = useState(0);
 
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | "all">("all");
+  const [trackFilter, setTrackFilter] = useState<OpportunityType | "all">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("date");
 
-  // Board view loads the whole pipeline (no pagination / status filter).
   const [view, setView] = useState<ViewMode>("grid");
   const [boardApps, setBoardApps] = useState<Application[]>([]);
   const [boardLoading, setBoardLoading] = useState(false);
@@ -111,7 +127,7 @@ export default function ApplicationsPage() {
   const [url, setUrl] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Attachable documents (for the detail dialog)
+  // Attachable documents
   const [resumes, setResumes] = useState<DocOption[]>([]);
   const [letters, setLetters] = useState<DocOption[]>([]);
 
@@ -119,6 +135,11 @@ export default function ApplicationsPage() {
   const [editing, setEditing] = useState<Application | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(searchQuery.trim()), 220);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const fetchApplications = useCallback(
     async (pageNumber = 1) => {
@@ -132,6 +153,8 @@ export default function ApplicationsPage() {
           sort,
         });
         if (statusFilter !== "all") params.set("status", statusFilter);
+        if (trackFilter !== "all") params.set("type", trackFilter);
+        if (debouncedQuery) params.set("q", debouncedQuery);
 
         const res = await fetch(`/api/applications?${params.toString()}`, { cache: "no-store" });
         const payload = await res.json();
@@ -152,7 +175,7 @@ export default function ApplicationsPage() {
         setLoading(false);
       }
     },
-    [sort, statusFilter]
+    [sort, statusFilter, trackFilter, debouncedQuery]
   );
 
   useEffect(() => {
@@ -164,7 +187,7 @@ export default function ApplicationsPage() {
       const stored = window.localStorage.getItem(VIEW_STORAGE_KEY);
       if (stored === "board" || stored === "grid") setView(stored);
     } catch {
-      // localStorage unavailable; keep the default view
+      // ignore
     }
   }, []);
 
@@ -180,7 +203,10 @@ export default function ApplicationsPage() {
   const fetchBoard = useCallback(async () => {
     setBoardLoading(true);
     try {
-      const res = await fetch("/api/applications?limit=100&sort=deadline", { cache: "no-store" });
+      const params = new URLSearchParams({ limit: "250", sort: "deadline" });
+      if (trackFilter !== "all") params.set("type", trackFilter);
+      if (debouncedQuery) params.set("q", debouncedQuery);
+      const res = await fetch(`/api/applications?${params.toString()}`, { cache: "no-store" });
       const payload = await res.json();
       if (!res.ok) throw new Error(payload?.error || "Failed to load board");
       setBoardApps(Array.isArray(payload?.data) ? payload.data : []);
@@ -190,7 +216,7 @@ export default function ApplicationsPage() {
     } finally {
       setBoardLoading(false);
     }
-  }, []);
+  }, [trackFilter, debouncedQuery]);
 
   useEffect(() => {
     if (view === "board") fetchBoard();
@@ -201,17 +227,15 @@ export default function ApplicationsPage() {
     let cancelled = false;
 
     Promise.all([
-      supabase.from("resumes").select("id, title").eq("user_id", user.id).order("updated_at", { ascending: false }),
-      supabase
-        .from("cover_letters")
-        .select("id, company_name, position")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false }),
+      fetch("/api/resumes", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+      fetch("/api/cover-letters", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     ]).then(([resumeRes, letterRes]) => {
       if (cancelled) return;
-      setResumes(((resumeRes.data || []) as { id: string; title: string }[]).map((r) => ({ id: r.id, title: r.title })));
+      const rRows = Array.isArray(resumeRes?.data) ? resumeRes.data : [];
+      const lRows = Array.isArray(letterRes?.data) ? letterRes.data : [];
+      setResumes(rRows.map((r: { id: string; title: string }) => ({ id: r.id, title: r.title })));
       setLetters(
-        ((letterRes.data || []) as { id: string; company_name: string; position: string }[]).map((l) => ({
+        lRows.map((l: { id: string; company_name: string; position: string }) => ({
           id: l.id,
           title: [l.position, l.company_name].filter(Boolean).join(" @ ") || "Untitled letter",
         }))
@@ -221,7 +245,7 @@ export default function ApplicationsPage() {
     return () => {
       cancelled = true;
     };
-  }, [supabase, user]);
+  }, [user]);
 
   const resumeTitle = useMemo(() => new Map(resumes.map((r) => [r.id, r.title])), [resumes]);
   const letterTitle = useMemo(() => new Map(letters.map((l) => [l.id, l.title])), [letters]);
@@ -258,7 +282,10 @@ export default function ApplicationsPage() {
 
   const deleteApplication = async (id: string) => {
     const previous = applications;
+    const previousBoard = boardApps;
     setApplications((prev) => prev.filter((a) => a.id !== id));
+    setBoardApps((prev) => prev.filter((a) => a.id !== id));
+    if (editing?.id === id) setEditing(null);
 
     try {
       const res = await fetch(`/api/applications/${id}`, { method: "DELETE" });
@@ -268,13 +295,14 @@ export default function ApplicationsPage() {
     } catch (err) {
       console.error(err);
       setApplications(previous);
+      setBoardApps(previousBoard);
       toast.error("Could not delete application");
     }
   };
 
   const addApplication = async () => {
     if (!program.trim()) {
-      toast.error("Program is required");
+      toast.error("Program or role name is required");
       return;
     }
 
@@ -325,6 +353,7 @@ export default function ApplicationsPage() {
     try {
       const updated = await patchApplication(editing.id, {
         program: editing.program.trim(),
+        status: editing.status,
         date: editing.date,
         deadline: editing.deadline || "",
         url: editing.url,
@@ -344,12 +373,56 @@ export default function ApplicationsPage() {
     }
   };
 
+  const exportCsv = async () => {
+    try {
+      const res = await fetch("/api/applications?limit=500&sort=date", { cache: "no-store" });
+      const payload = await res.json();
+      const rows = (Array.isArray(payload?.data) ? payload.data : applications) as Application[];
+      if (rows.length === 0) {
+        toast.info("No applications to export yet");
+        return;
+      }
+
+      const header = ["Program", "Status", "Track", "Applied Date", "Deadline", "URL", "Notes"];
+      const csvLines = [
+        header.join(","),
+        ...rows.map((r) =>
+          [
+            escapeCsvCell(r.program),
+            escapeCsvCell(r.status),
+            escapeCsvCell(r.opportunity_type || "manual"),
+            escapeCsvCell(r.date),
+            escapeCsvCell(r.deadline || ""),
+            escapeCsvCell(r.url),
+            escapeCsvCell(r.notes),
+          ].join(",")
+        ),
+      ];
+      const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `launchpath-applications-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+      toast.success(`Exported ${rows.length} applications to CSV`);
+    } catch {
+      toast.error("Could not export CSV");
+    }
+  };
+
   return (
     <div className="space-y-8">
       <PageHeader
         icon={Briefcase}
-        title="My Applications"
-        description="Track every submission, its deadline, and the documents you sent with it."
+        title="Applications Pipeline"
+        description="Track every scholarship, grant, admission, and job submission alongside its deadline and materials."
+        action={
+          <Button variant="outline" size="sm" onClick={exportCsv}>
+            <Download className="size-4" />
+            Export CSV
+          </Button>
+        }
       />
 
       <Card>
@@ -359,12 +432,14 @@ export default function ApplicationsPage() {
         <CardContent className="space-y-3">
           <div className="grid gap-3 md:grid-cols-[1fr_180px_auto]">
             <Input
+              aria-label="Program or role name"
               value={program}
               onChange={(e) => setProgram(e.target.value)}
-              placeholder="Program or role name"
+              onKeyDown={(e) => e.key === "Enter" && addApplication()}
+              placeholder="e.g. ETH Zurich ESOP Scholarship or Software Engineer @ Linear"
             />
             <Select value={status} onValueChange={(v) => setStatus(v as ApplicationStatus)}>
-              <SelectTrigger aria-label="Status">
+              <SelectTrigger aria-label="Initial status">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -376,7 +451,7 @@ export default function ApplicationsPage() {
               </SelectContent>
             </Select>
             <Button onClick={addApplication} disabled={saving}>
-              <Plus className="h-4 w-4" />
+              <Plus className="size-4" />
               {saving ? "Saving..." : "Add"}
             </Button>
           </div>
@@ -400,7 +475,7 @@ export default function ApplicationsPage() {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="app-url" className="text-xs text-muted-foreground">
-                Link (optional)
+                Portal / Link (optional)
               </Label>
               <Input
                 id="app-url"
@@ -414,58 +489,91 @@ export default function ApplicationsPage() {
         </CardContent>
       </Card>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <Tabs value={view} onValueChange={(v) => switchView(v as ViewMode)}>
             <TabsList className="h-9">
               <TabsTrigger value="grid" className="gap-1.5 px-2.5 text-xs">
-                <LayoutGrid className="h-3.5 w-3.5" />
+                <LayoutGrid className="size-3.5" />
                 Cards
               </TabsTrigger>
               <TabsTrigger value="board" className="gap-1.5 px-2.5 text-xs">
-                <KanbanSquare className="h-3.5 w-3.5" />
+                <KanbanSquare className="size-3.5" />
                 Board
               </TabsTrigger>
             </TabsList>
           </Tabs>
-          {view === "grid" && <ListFilter className="h-4 w-4 text-muted-foreground" />}
+
+          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="Search applications"
+              placeholder="Search applications..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-9 pl-8 text-xs"
+            />
+          </div>
+
+          <ListFilter className="hidden size-4 text-muted-foreground sm:block" />
+
+          <Select
+            value={trackFilter}
+            onValueChange={(v) => setTrackFilter(v as OpportunityType | "all")}
+          >
+            <SelectTrigger size="sm" aria-label="Filter by track" className="w-[140px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {TRACK_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
           {view === "grid" && (
-            <Select
-              value={statusFilter}
-              onValueChange={(v) => setStatusFilter(v as ApplicationStatus | "all")}
-            >
-              <SelectTrigger size="sm" aria-label="Filter by status" className="w-[155px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All statuses</SelectItem>
-                {APPLICATION_STATUSES.map((option) => (
-                  <SelectItem key={option} value={option}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          {view === "grid" && (
-            <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
-              <SelectTrigger size="sm" aria-label="Sort" className="w-[155px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="date">Newest first</SelectItem>
-                <SelectItem value="deadline">Deadline soonest</SelectItem>
-              </SelectContent>
-            </Select>
+            <>
+              <Select
+                value={statusFilter}
+                onValueChange={(v) => setStatusFilter(v as ApplicationStatus | "all")}
+              >
+                <SelectTrigger size="sm" aria-label="Filter by status" className="w-[150px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All statuses</SelectItem>
+                  {APPLICATION_STATUSES.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
+                <SelectTrigger size="sm" aria-label="Sort" className="w-[152px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="date">Newest first</SelectItem>
+                  <SelectItem value="deadline">Deadline soonest</SelectItem>
+                </SelectContent>
+              </Select>
+            </>
           )}
         </div>
+
         {view === "board" ? (
-          <p className="text-sm text-muted-foreground">Drag a card to change its status.</p>
-        ) : !loading && !error && (
+          <p className="text-xs text-muted-foreground">
+            Drag cards or use stage arrows to move applications.
+          </p>
+        ) : !loading && !error ? (
           <p className="font-mono text-xs tabular-nums text-muted-foreground">
             {total} {total === 1 ? "application" : "applications"}
           </p>
-        )}
+        ) : null}
       </div>
 
       {view === "board" ? (
@@ -474,14 +582,14 @@ export default function ApplicationsPage() {
         ) : boardApps.length === 0 ? (
           <EmptyState
             icon={Briefcase}
-            title="No applications yet"
-            description="Add one above and it will appear on the board."
+            title="No applications match"
+            description="Add an application above or clear your filters to see the pipeline board."
           />
         ) : (
           <ApplicationsBoard
             applications={boardApps}
             movingId={updatingId}
-            onMove={(id, status) => updateStatus(id, status)}
+            onMove={(id, nextStatus) => updateStatus(id, nextStatus)}
             onEdit={(app) => {
               const full = boardApps.find((a) => a.id === app.id);
               if (full) setEditing(full);
@@ -499,19 +607,15 @@ export default function ApplicationsPage() {
       ) : applications.length === 0 ? (
         <EmptyState
           icon={Briefcase}
-          title={statusFilter === "all" ? "No applications yet" : `No ${statusFilter.toLowerCase()} applications`}
-          description={
-            statusFilter === "all"
-              ? "Add your first one above to start tracking it."
-              : "Try a different status filter."
+          title={
+            statusFilter === "all" && trackFilter === "all" && !debouncedQuery
+              ? "No applications yet"
+              : "No applications match your filters"
           }
-          tips={
-            statusFilter === "all"
-              ? [
-                  "Applying from a job, scholarship, or grant card adds it here with its deadline.",
-                  "Open details to attach the resume and cover letter you submitted.",
-                ]
-              : undefined
+          description={
+            statusFilter === "all" && trackFilter === "all" && !debouncedQuery
+              ? "Add your first one above or click Apply & Track on any scholarship, grant, or job."
+              : "Try clearing search or switching status/track filters."
           }
         />
       ) : (
@@ -521,15 +625,20 @@ export default function ApplicationsPage() {
               key={app.id}
               initial={{ opacity: 0, y: 6, scale: 0.985 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0.24, delay: Math.min(i * 0.035, 0.24), ease: [0.23, 1, 0.32, 1] }}
+              transition={{ duration: 0.22, delay: Math.min(i * 0.03, 0.2), ease: [0.23, 1, 0.32, 1] }}
             >
               <Card className="flex h-full flex-col">
                 <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
                   <div className="min-w-0 space-y-2">
                     <CardTitle className="text-base leading-snug">{app.program}</CardTitle>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <StatusBadge status={app.status} />
                       <DeadlineBadge value={app.deadline} />
+                      {app.opportunity_type && (
+                        <Badge variant="outline" className="capitalize">
+                          {app.opportunity_type}
+                        </Badge>
+                      )}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
@@ -537,21 +646,21 @@ export default function ApplicationsPage() {
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label="Edit details"
+                      aria-label={`Edit ${app.program}`}
                       onClick={() => setEditing(app)}
                       className="text-muted-foreground hover:text-foreground"
                     >
-                      <Pencil className="h-4 w-4" />
+                      <Pencil className="size-4" />
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label="Delete application"
+                      aria-label={`Delete ${app.program}`}
                       onClick={() => deleteApplication(app.id)}
                       className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="size-4" />
                     </Button>
                   </div>
                 </CardHeader>
@@ -565,13 +674,13 @@ export default function ApplicationsPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {app.resume_id && (
                       <Badge variant="outline" className="gap-1 normal-case tracking-normal">
-                        <FileText className="h-3 w-3" />
+                        <FileText className="size-3" />
                         {resumeTitle.get(app.resume_id) || "Resume"}
                       </Badge>
                     )}
                     {app.cover_letter_id && (
                       <Badge variant="outline" className="gap-1 normal-case tracking-normal">
-                        <Mail className="h-3 w-3" />
+                        <Mail className="size-3" />
                         Cover letter
                       </Badge>
                     )}
@@ -596,7 +705,7 @@ export default function ApplicationsPage() {
                     </Select>
                     <Button asChild size="sm" variant="ghost">
                       <Link href={coverLetterHref(app)}>
-                        <Mail className="h-3.5 w-3.5" />
+                        <Mail className="size-3.5" />
                         {app.cover_letter_id ? "Open letter" : "Write letter"}
                       </Link>
                     </Button>
@@ -607,8 +716,8 @@ export default function ApplicationsPage() {
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                       >
-                        Open link
-                        <ExternalLink className="h-3 w-3" />
+                        Portal
+                        <ExternalLink className="size-3" />
                       </a>
                     )}
                   </div>
@@ -619,22 +728,22 @@ export default function ApplicationsPage() {
         </div>
       )}
 
-      {view === "grid" && (
-      <div className="flex items-center justify-center gap-3">
-        <Button variant="outline" disabled={page <= 1 || loading} onClick={() => fetchApplications(page - 1)}>
-          Previous
-        </Button>
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">
-          Page {page} of {totalPages}
-        </span>
-        <Button
-          variant="outline"
-          disabled={page >= totalPages || loading}
-          onClick={() => fetchApplications(page + 1)}
-        >
-          Next
-        </Button>
-      </div>
+      {view === "grid" && totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3">
+          <Button variant="outline" disabled={page <= 1 || loading} onClick={() => fetchApplications(page - 1)}>
+            Previous
+          </Button>
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            Page {page} of {totalPages}
+          </span>
+          <Button
+            variant="outline"
+            disabled={page >= totalPages || loading}
+            onClick={() => fetchApplications(page + 1)}
+          >
+            Next
+          </Button>
+        </div>
       )}
 
       <Dialog open={Boolean(editing)} onOpenChange={(open) => !open && setEditing(null)}>
@@ -642,7 +751,7 @@ export default function ApplicationsPage() {
           <DialogHeader>
             <DialogTitle>Application details</DialogTitle>
             <DialogDescription>
-              Keep the deadline, link, notes, and submitted documents together.
+              Keep the status, deadline, portal link, notes, and submitted documents together.
             </DialogDescription>
           </DialogHeader>
 
@@ -657,7 +766,25 @@ export default function ApplicationsPage() {
                 />
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-status">Status</Label>
+                  <Select
+                    value={editing.status}
+                    onValueChange={(v) => setEditing({ ...editing, status: v as ApplicationStatus })}
+                  >
+                    <SelectTrigger id="edit-status">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {APPLICATION_STATUSES.map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="edit-date">Applied on</Label>
                   <Input
@@ -679,7 +806,7 @@ export default function ApplicationsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="edit-url">Link</Label>
+                <Label htmlFor="edit-url">Portal / Link</Label>
                 <Input
                   id="edit-url"
                   type="url"
@@ -740,7 +867,7 @@ export default function ApplicationsPage() {
                 <Textarea
                   id="edit-notes"
                   rows={4}
-                  placeholder="Requirements, contacts, what you submitted, follow-ups..."
+                  placeholder="Requirements, contacts, documents submitted, follow-ups..."
                   value={editing.notes}
                   onChange={(e) => setEditing({ ...editing, notes: e.target.value })}
                 />
@@ -748,13 +875,29 @@ export default function ApplicationsPage() {
             </div>
           )}
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditing(null)} disabled={editSaving}>
-              Cancel
-            </Button>
-            <Button onClick={saveEditing} disabled={editSaving}>
-              {editSaving ? "Saving..." : "Save changes"}
-            </Button>
+          <DialogFooter className="flex flex-row items-center justify-between sm:justify-between">
+            {editing ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => deleteApplication(editing.id)}
+                disabled={editSaving}
+              >
+                <Trash2 className="size-4" />
+                Delete
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setEditing(null)} disabled={editSaving}>
+                Cancel
+              </Button>
+              <Button onClick={saveEditing} disabled={editSaving}>
+                {editSaving ? "Saving..." : "Save changes"}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

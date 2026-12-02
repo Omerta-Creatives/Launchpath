@@ -209,14 +209,14 @@ export function DashboardSidebar() {
         data-tour="sidebar-brand"
         className="group flex items-center gap-3 rounded-xl px-2.5 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span className="flex size-9 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#3B82F6,#10B981)] font-display text-xs font-bold text-slate-950 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.35),0_6px_16px_-4px_rgba(59,130,246,0.5)] scale-100 transition-transform duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.03]">
+        <span className="flex size-9 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#3B82F6,#10B981)] font-display text-xs font-bold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.35),0_6px_16px_-4px_rgba(59,130,246,0.5)] scale-100 transition-transform duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.03]">
           LP
         </span>
         <div>
-          <p className="font-display text-sm font-semibold tracking-tight leading-none">
+          <p className="font-display text-sm font-semibold leading-none tracking-tight">
             LaunchPath
           </p>
-          <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground leading-none">
+          <p className="mt-1 font-mono text-[10px] uppercase leading-none tracking-[0.16em] text-muted-foreground">
             Workspace OS
           </p>
         </div>
@@ -226,11 +226,11 @@ export function DashboardSidebar() {
 
       <div className="mt-4 rounded-xl border border-border/80 bg-background/60 p-3.5">
         <div className="flex items-center justify-between">
-          <p className="text-xs font-semibold text-foreground">Pipeline cadence</p>
+          <p className="text-xs font-semibold text-foreground">Neon Cloud Sync</p>
           <span className="size-1.5 rounded-full bg-success" aria-hidden />
         </div>
         <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-          Attach one tailored resume and one cover letter per role to keep submission velocity high.
+          Press <kbd className="rounded border border-border px-1 font-mono text-[10px]">⌘K</kbd> anytime to search your pipeline or the 2027 Directory.
         </p>
       </div>
     </aside>

@@ -1,142 +1,142 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { KeyRound, ShieldCheck, ShieldOff } from "lucide-react";
+import { Copy, KeyRound, ShieldCheck, ShieldOff } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useSupabase } from "@/providers/SupabaseProvider";
-
-type Factor = {
-  id: string;
-  friendly_name?: string | null;
-  factor_type: string;
-  status: "verified" | "unverified";
-  created_at: string;
-};
+import { authClient } from "@/lib/auth-client";
+import { generateQrSvgDataUri } from "@/lib/qr-svg";
+import { useAuth } from "@/providers/AuthProvider";
 
 type Enrollment = {
-  factorId: string;
-  qrCode: string; // data:image/svg+xml;... from Supabase
+  totpURI: string;
+  qrCode: string;
   secret: string;
+  backupCodes: string[];
 };
 
+function extractSecretFromOtpauth(uri: string): string {
+  try {
+    const parsed = new URL(uri);
+    return parsed.searchParams.get("secret") || uri;
+  } catch {
+    return uri;
+  }
+}
+
 /**
- * Real TOTP two-factor auth backed by Supabase MFA: enroll → scan → verify,
- * then list and remove factors. Once a verified factor exists, the middleware
- * requires an aal2 session for every dashboard route.
+ * TOTP Two-Factor Authentication backed natively by Better Auth `twoFactor` plugin
+ * and ISO/IEC 18004 SVG QR encoding.
  */
 export function TwoFactorCard() {
-  const { supabase } = useSupabase();
-  const [factors, setFactors] = useState<Factor[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user, refreshSession } = useAuth();
+  const enabled = Boolean(user?.twoFactorEnabled);
+
+  const [password, setPassword] = useState("");
+  const [showPasswordPrompt, setShowPasswordPrompt] = useState<"enable" | "disable" | null>(null);
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const loadFactors = useCallback(async () => {
-    const { data, error } = await supabase.auth.mfa.listFactors();
-    if (error) {
-      console.error(error);
-      toast.error("Could not load two-factor settings");
-      setFactors([]);
-    } else {
-      setFactors((data?.totp || []) as Factor[]);
-    }
-    setLoading(false);
-  }, [supabase]);
+  const backupCodesBlock = useMemo(
+    () => (enrollment?.backupCodes || []).join("\n"),
+    [enrollment]
+  );
 
-  useEffect(() => {
-    loadFactors();
-  }, [loadFactors]);
-
-  const verified = factors.filter((f) => f.status === "verified");
-  const enabled = verified.length > 0;
-
-  const startEnrollment = async () => {
-    setBusy(true);
-    try {
-      // Clean up any dangling unverified factor from an abandoned attempt so
-      // Supabase does not reject a duplicate friendly name.
-      for (const stale of factors.filter((f) => f.status === "unverified")) {
-        await supabase.auth.mfa.unenroll({ factorId: stale.id });
-      }
-
-      const { data, error } = await supabase.auth.mfa.enroll({
-        factorType: "totp",
-        friendlyName: "Authenticator app",
-      });
-      if (error || !data) throw error || new Error("Enrollment failed");
-
-      setEnrollment({ factorId: data.id, qrCode: data.totp.qr_code, secret: data.totp.secret });
-      setCode("");
-    } catch (err) {
-      console.error(err);
-      toast.error(err instanceof Error ? err.message : "Could not start enrollment");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const confirmEnrollment = async () => {
-    if (!enrollment) return;
-    const trimmed = code.replace(/\s+/g, "");
-    if (trimmed.length !== 6) {
-      toast.error("Enter the 6-digit code from your app");
+  const handleEnableStep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!password) {
+      toast.error("Confirm your account password to set up 2FA");
       return;
     }
 
     setBusy(true);
     try {
-      const { error } = await supabase.auth.mfa.challengeAndVerify({
-        factorId: enrollment.factorId,
-        code: trimmed,
+      const { data, error } = await authClient.twoFactor.enable({
+        password,
+        issuer: "LaunchPath",
       });
-      if (error) throw error;
+      if (error || !data || !("totpURI" in data)) {
+        toast.error(error?.message || "Could not start two-factor setup");
+        return;
+      }
 
-      toast.success("Two-factor authentication is on");
-      setEnrollment(null);
+      setEnrollment({
+        totpURI: data.totpURI,
+        qrCode: generateQrSvgDataUri(data.totpURI),
+        secret: extractSecretFromOtpauth(data.totpURI),
+        backupCodes: data.backupCodes || [],
+      });
+      setPassword("");
+      setShowPasswordPrompt(null);
       setCode("");
-      await loadFactors();
-    } catch (err) {
-      console.error(err);
-      toast.error(err instanceof Error ? err.message : "That code didn't work. Try again.");
+    } catch {
+      toast.error("Could not start two-factor setup");
     } finally {
       setBusy(false);
     }
   };
 
-  const cancelEnrollment = async () => {
-    if (!enrollment) return;
-    setBusy(true);
-    await supabase.auth.mfa.unenroll({ factorId: enrollment.factorId }).catch(() => null);
-    setEnrollment(null);
-    setCode("");
-    setBusy(false);
-    await loadFactors();
-  };
+  const confirmTotp = async () => {
+    const trimmed = code.replace(/\s+/g, "");
+    if (trimmed.length !== 6) {
+      toast.error("Enter the 6-digit code from your authenticator app");
+      return;
+    }
 
-  const removeFactor = async (factorId: string) => {
     setBusy(true);
     try {
-      const { error } = await supabase.auth.mfa.unenroll({ factorId });
-      if (error) throw error;
-      toast.success("Two-factor authentication turned off");
-      await loadFactors();
-    } catch (err) {
-      console.error(err);
-      toast.error(
-        err instanceof Error
-          ? err.message
-          : "Could not remove the factor. You may need to sign in again first."
-      );
+      const { error } = await authClient.twoFactor.verifyTotp({ code: trimmed });
+      if (error) {
+        toast.error(error.message || "Invalid verification code");
+        return;
+      }
+
+      await refreshSession();
+      setEnrollment(null);
+      setCode("");
+      toast.success("Two-factor authentication is active");
+    } catch {
+      toast.error("Verification failed");
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleDisable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!password) {
+      toast.error("Enter your account password to disable 2FA");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const { error } = await authClient.twoFactor.disable({ password });
+      if (error) {
+        toast.error(error.message || "Could not disable two-factor authentication");
+        return;
+      }
+
+      await refreshSession();
+      setPassword("");
+      setShowPasswordPrompt(null);
+      toast.success("Two-factor authentication turned off");
+    } catch {
+      toast.error("Could not disable two-factor authentication");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyBackupCodes = async () => {
+    if (!backupCodesBlock) return;
+    await navigator.clipboard.writeText(backupCodesBlock).catch(() => {});
+    toast.success("Backup codes copied to clipboard");
   };
 
   return (
@@ -144,92 +144,163 @@ export function TwoFactorCard() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           Two-factor authentication
-          {!loading && (
-            <Badge variant={enabled ? "default" : "outline"} className="normal-case tracking-normal">
-              {enabled ? "On" : "Off"}
-            </Badge>
-          )}
+          <Badge variant={enabled ? "success" : "outline"} className="normal-case tracking-normal">
+            {enabled ? "Active" : "Off"}
+          </Badge>
         </CardTitle>
         <CardDescription>
-          Require a code from an authenticator app (Google Authenticator, 1Password, Authy) every time you sign in.
+          Protect your workspace with an authenticator app (1Password, Google Authenticator, Apple Passwords, Authy) and recovery codes.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {loading ? (
-          <Skeleton className="h-10 w-full" />
-        ) : enrollment ? (
+        {enrollment ? (
           <div className="space-y-4">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={enrollment.qrCode}
-                alt="Scan this QR code with your authenticator app"
-                className="size-40 shrink-0 rounded-2xl border border-border/80 bg-white p-2"
+                alt="Scan this TOTP QR code with your authenticator app"
+                className="size-44 shrink-0 rounded-xl border border-border/80 bg-white p-2 shadow-2xs"
               />
-              <div className="space-y-2 text-sm">
-                <p className="font-medium">1. Scan the code with your authenticator app.</p>
-                <p className="text-muted-foreground">
-                  Can&apos;t scan? Enter this key manually:
+              <div className="min-w-0 flex-1 space-y-2.5 text-sm">
+                <p className="font-medium">1. Scan with your authenticator app</p>
+                <p className="text-xs text-muted-foreground">
+                  Or enter this setup key manually:
                 </p>
-                <code className="block break-all rounded-xl border border-border/80 bg-background/60 px-3 py-2 text-xs">
+                <code className="block break-all rounded-lg border border-border/80 bg-background/60 px-3 py-2 font-mono text-xs">
                   {enrollment.secret}
                 </code>
-                <p className="font-medium">2. Enter the 6-digit code it shows.</p>
+                {enrollment.backupCodes.length > 0 && (
+                  <div className="space-y-1.5 rounded-xl border border-border/75 bg-background/50 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold">Backup recovery codes</p>
+                      <Button type="button" variant="ghost" size="xs" onClick={copyBackupCodes}>
+                        <Copy className="size-3" />
+                        Copy
+                      </Button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 font-mono text-[11px] text-muted-foreground">
+                      {enrollment.backupCodes.map((b) => (
+                        <span key={b}>{b}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
               <div className="flex-1 space-y-1.5">
-                <Label htmlFor="mfa-code">Verification code</Label>
+                <Label htmlFor="mfa-verify-code">2. Enter the 6-digit verification code</Label>
                 <Input
-                  id="mfa-code"
+                  id="mfa-verify-code"
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   placeholder="123 456"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && confirmEnrollment()}
+                  onKeyDown={(e) => e.key === "Enter" && confirmTotp()}
                 />
               </div>
               <div className="flex gap-2">
-                <Button variant="outline" onClick={cancelEnrollment} disabled={busy}>
+                <Button variant="outline" onClick={() => setEnrollment(null)} disabled={busy}>
                   Cancel
                 </Button>
-                <Button onClick={confirmEnrollment} disabled={busy}>
-                  <ShieldCheck className="h-4 w-4" />
-                  {busy ? "Verifying..." : "Turn on"}
+                <Button onClick={confirmTotp} disabled={busy}>
+                  <ShieldCheck className="size-4" />
+                  {busy ? "Verifying..." : "Verify & activate"}
                 </Button>
               </div>
             </div>
           </div>
-        ) : enabled ? (
-          <div className="space-y-3">
-            {verified.map((factor) => (
-              <div
-                key={factor.id}
-                className="flex items-center justify-between gap-3 rounded-[1.25rem] border border-border/80 bg-background/45 p-4"
+        ) : showPasswordPrompt === "enable" ? (
+          <form onSubmit={handleEnableStep} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="mfa-enable-pw">Confirm your password to generate QR code</Label>
+              <Input
+                id="mfa-enable-pw"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter account password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setShowPasswordPrompt(null);
+                  setPassword("");
+                }}
+                disabled={busy}
               >
-                <div className="flex items-center gap-3">
-                  <span className="flex size-9 items-center justify-center rounded-2xl bg-success/15 text-success">
-                    <KeyRound className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="text-sm font-medium">{factor.friendly_name || "Authenticator app"}</p>
-                    <p className="text-xs text-muted-foreground">
-                      Added {new Date(factor.created_at).toLocaleDateString()}
-                    </p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm" onClick={() => removeFactor(factor.id)} disabled={busy}>
-                  <ShieldOff className="h-3.5 w-3.5" />
-                  Remove
-                </Button>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy || !password}>
+                <ShieldCheck className="size-4" />
+                {busy ? "Generating..." : "Continue"}
+              </Button>
+            </div>
+          </form>
+        ) : showPasswordPrompt === "disable" ? (
+          <form onSubmit={handleDisable} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="mfa-disable-pw">Confirm your password to turn off 2FA</Label>
+              <Input
+                id="mfa-disable-pw"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter account password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setShowPasswordPrompt(null);
+                  setPassword("");
+                }}
+                disabled={busy}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" variant="destructive" disabled={busy || !password}>
+                <ShieldOff className="size-4" />
+                {busy ? "Disabling..." : "Turn off 2FA"}
+              </Button>
+            </div>
+          </form>
+        ) : enabled ? (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-background/50 p-4">
+            <div className="flex items-center gap-3">
+              <span className="flex size-9 items-center justify-center rounded-xl bg-success/15 text-success">
+                <KeyRound className="size-4" />
+              </span>
+              <div>
+                <p className="text-sm font-medium">Authenticator app enabled</p>
+                <p className="text-xs text-muted-foreground">
+                  Protected by Better Auth TOTP &amp; backup recovery codes
+                </p>
               </div>
-            ))}
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setShowPasswordPrompt("disable")}>
+              <ShieldOff className="size-3.5" />
+              Disable
+            </Button>
           </div>
         ) : (
-          <Button onClick={startEnrollment} disabled={busy}>
-            <ShieldCheck className="h-4 w-4" />
-            {busy ? "Preparing..." : "Set up two-factor auth"}
+          <Button onClick={() => setShowPasswordPrompt("enable")}>
+            <ShieldCheck className="size-4" />
+            Set up two-factor auth
           </Button>
         )}
       </CardContent>

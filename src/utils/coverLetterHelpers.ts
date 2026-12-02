@@ -1,6 +1,5 @@
-// Client helpers for cover-letter persistence. Writes go through the API so
-// plan limits and input bounds are enforced server-side; reads can still use
-// the Supabase client directly (RLS scopes them to the caller).
+// Client helpers for cover-letter persistence. Writes and reads go through
+// Next.js API routes backed by Neon Postgres and Better Auth session verification.
 
 import { handlePlanLimit } from "@/lib/plan-limit";
 

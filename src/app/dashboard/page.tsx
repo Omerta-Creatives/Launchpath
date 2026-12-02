@@ -1,14 +1,16 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowRight,
+  ArrowUpRight,
   BriefcaseBusiness,
+  Command,
   GraduationCap,
   HandCoins,
+  ShieldCheck,
   Sparkles,
   Users,
 } from "lucide-react";
@@ -21,7 +23,12 @@ import { RecommendedJobs } from "@/components/dashboard/RecommendedJobs";
 import { RecentApplications } from "@/components/dashboard/RecentApplications";
 import { UpcomingDeadlines } from "@/components/dashboard/UpcomingDeadlines";
 import { PipelineStats } from "@/components/dashboard/PipelineStats";
+import { DeadlineBadge } from "@/components/dashboard/DeadlineBadge";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
+import { openCommandPalette } from "@/components/topbar/CommandPalette";
+import { useAuth } from "@/providers/AuthProvider";
+import { describeDeadline } from "@/lib/deadlines";
+import { opportunityDetailHref } from "@/lib/opportunity-links";
 import { scholarshipData, grantData, jobData, admissionData } from "@/data/opportunities";
 import type { OpportunityType } from "@/lib/types";
 
@@ -91,34 +98,34 @@ const RESOURCE_CARDS: ResourceCard[] = [
   {
     type: "scholarship",
     code: "TRK-01",
-    title: "Scholarships live",
+    title: "2027 Scholarships",
     href: "/dashboard/scholarships",
-    note: "Funding opportunities with active deadlines.",
+    note: "Verified full-funding & fellowship programmes.",
     icon: GraduationCap,
   },
   {
-    type: "grant",
+    type: "admission",
     code: "TRK-02",
-    title: "Grants tracked",
+    title: "Graduate Admissions",
+    href: "/dashboard/admissions",
+    note: "Scholarship-linked Master's & doctoral tracks.",
+    icon: Users,
+  },
+  {
+    type: "grant",
+    code: "TRK-03",
+    title: "Grants & Fellowships",
     href: "/dashboard/grants",
-    note: "Open research and project grants.",
+    note: "Open research, innovation, and project grants.",
     icon: HandCoins,
   },
   {
     type: "job",
-    code: "TRK-03",
+    code: "TRK-04",
     title: "Jobs available",
     href: "/dashboard/jobs",
-    note: "Live roles worth reviewing this week.",
+    note: "Curated remote & global roles worth reviewing.",
     icon: BriefcaseBusiness,
-  },
-  {
-    type: "admission",
-    code: "TRK-04",
-    title: "Admissions programs",
-    href: "/dashboard/admissions",
-    note: "Academic programs with next-step visibility.",
-    icon: Users,
   },
 ];
 
@@ -126,24 +133,25 @@ const QUICK_ACTIONS = [
   {
     code: "ACT-01",
     title: "Polish your resume",
-    body: "Update role-specific experience and save a fresh version.",
+    body: "Build or tailor role-specific CV versions with live ATS readiness scoring.",
     href: "/dashboard/resume",
   },
   {
     code: "ACT-02",
-    title: "Draft a cover letter",
-    body: "Generate a draft that cites the experience on your resume.",
-    href: "/dashboard/cover-letter",
+    title: "Draft an essay or cover letter",
+    body: "Use AI Essay Coach or Cover Letter Studio to ship persuasive drafts faster.",
+    href: "/dashboard/essays",
   },
   {
     code: "ACT-03",
-    title: "Review applications",
-    body: "Check what is due next and unblock stuck submissions.",
+    title: "Review application pipeline",
+    body: "Filter by track, export CSV, and advance upcoming submissions.",
     href: "/dashboard/applications",
   },
 ];
 
 function formatPlanLabel(plan: string) {
+  if (!plan) return "Starter";
   return `${plan.charAt(0).toUpperCase()}${plan.slice(1)}`;
 }
 
@@ -190,41 +198,48 @@ function UsageRow({
 }
 
 export default function OverviewPage() {
+  const { user } = useAuth();
   const [usage, setUsage] = useState<UsagePayload>(EMPTY_USAGE);
   const [usageLoading, setUsageLoading] = useState(true);
   const [counts, setCounts] = useState<OpportunityCounts>(STATIC_COUNTS);
   const [countsLoading, setCountsLoading] = useState(true);
   const [focus, setFocus] = useState<OpportunityType[]>([]);
 
+  const featuredScholarships = useMemo(() => {
+    return scholarshipData
+      .filter((s) => s.coverage === "Full Funding" && !describeDeadline(s.deadline).passed)
+      .sort((a, b) => {
+        const da = a.deadline === "Rolling" ? "9999-12-31" : a.deadline;
+        const db = b.deadline === "Rolling" ? "9999-12-31" : b.deadline;
+        return da.localeCompare(db);
+      })
+      .slice(0, 3);
+  }, []);
+
+  const fullFundedTotal = useMemo(
+    () => scholarshipData.filter((s) => s.coverage === "Full Funding").length,
+    []
+  );
+
   useEffect(() => {
     const controller = new AbortController();
 
     async function loadUsage() {
       setUsageLoading(true);
-
       try {
         const res = await fetch("/api/billing/usage", {
           cache: "no-store",
           signal: controller.signal,
         });
         const payload = await res.json();
-
-        if (!res.ok) {
-          throw new Error(payload?.error || "Failed to load usage");
-        }
-
+        if (!res.ok) throw new Error(payload?.error || "Failed to load usage");
         setUsage(payload?.data || EMPTY_USAGE);
       } catch (error) {
-        if (controller.signal.aborted) {
-          return;
-        }
-
+        if (controller.signal.aborted) return;
         console.error(error);
         setUsage(EMPTY_USAGE);
       } finally {
-        if (!controller.signal.aborted) {
-          setUsageLoading(false);
-        }
+        if (!controller.signal.aborted) setUsageLoading(false);
       }
     }
 
@@ -253,7 +268,7 @@ export default function OverviewPage() {
         const stored = payload?.data?.onboarding?.focus;
         if (Array.isArray(stored)) setFocus(stored as OpportunityType[]);
       } catch {
-        // Focus is a nicety; ignore failures.
+        // Focus is optional
       }
     }
 
@@ -280,28 +295,28 @@ export default function OverviewPage() {
       used: usage.usage.resumes,
       limit: usage.limits.resumes,
       pct: usage.usagePct.resumes,
-      hint: "Total resumes saved to your account on your current plan.",
+      hint: "Total resumes saved to your Neon workspace on your current plan.",
     },
     {
       label: "Applications",
       used: usage.usage.applications,
       limit: usage.limits.applications,
       pct: usage.usagePct.applications,
-      hint: "Total applications you're tracking, including ones created via Apply.",
+      hint: "Total applications you're tracking across scholarships, admissions, grants, and jobs.",
     },
     {
       label: "Interviews",
       used: usage.usage.interviews,
       limit: usage.limits.interviews,
       pct: usage.usagePct.interviews,
-      hint: "Total interviews logged in Interview Prep.",
+      hint: "Total interviews logged in Interview Prep Studio.",
     },
     {
       label: "Cover letters",
       used: usage.usage.coverLetters,
       limit: usage.limits.coverLettersPerMonth,
       pct: usage.usagePct.coverLetters,
-      hint: "AI cover letter generations this month. Resets at the start of each month.",
+      hint: "AI cover letter generations this month. Resets monthly.",
     },
   ];
 
@@ -312,31 +327,67 @@ export default function OverviewPage() {
       <span className="font-mono tabular-nums">{value}</span>
     );
 
+  const planBadgeText =
+    user?.role === "superadmin"
+      ? "SUPERADMIN"
+      : usage.plan === "team"
+        ? "TEAM"
+        : usage.plan === "pro"
+          ? "PRO"
+          : "FREE";
+
   return (
     <div className="space-y-8 pb-8">
       <Card className="relative overflow-hidden p-7 sm:p-9 lg:p-10">
         <div className="pointer-events-none absolute right-0 top-0 size-60 rounded-full bg-primary/8 blur-3xl" />
 
-        <div className="relative grid gap-8 xl:grid-cols-[1.18fr_0.82fr] xl:items-center">
+        <div className="relative grid gap-8 xl:grid-cols-[1.15fr_0.85fr] xl:items-center">
           <div className="space-y-5">
-            <Badge variant="outline" className="w-fit">
-              <Sparkles className="size-3.5 text-primary" />
-              Command Center
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="w-fit">
+                <Sparkles className="size-3.5 text-primary" />
+                Command Center
+              </Badge>
+              {user?.role === "superadmin" && (
+                <Badge variant="success" className="gap-1">
+                  <ShieldCheck className="size-3" />
+                  Superadmin Workspace
+                </Badge>
+              )}
+            </div>
+
             <div className="space-y-2.5">
-              <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl lg:text-4xl lg:leading-[1.12]">
-                Keep every opportunity moving with less friction.
-              </h2>
+              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl lg:text-4xl lg:leading-[1.12]">
+                {user?.name
+                  ? `Welcome back, ${user.name.split(" ")[0]}.`
+                  : "Keep every opportunity moving with less friction."}
+              </h1>
               <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-                Live opportunity telemetry, upcoming deadline signals, and AI writing tools
-                framed for high-focus execution.
+                Your Neon-synced pipeline, 2027 Master&apos;s Scholarship Directory, and AI writing
+                studios — ready from one workspace.
               </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button asChild>
+                <Link href="/dashboard/scholarships">
+                  Explore 2027 Directory
+                  <ArrowRight className="size-4" />
+                </Link>
+              </Button>
+              <Button variant="outline" onClick={openCommandPalette}>
+                <Command className="size-3.5" />
+                Quick jump
+                <kbd className="ml-1 rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘K
+                </kbd>
+              </Button>
             </div>
 
             <div className="grid divide-y divide-border/75 overflow-hidden rounded-xl border border-border/80 bg-background/55 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
               <div className="px-4 py-3.5">
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                  Current plan
+                  Active tier
                 </p>
                 <p className="mt-1.5 font-display text-xl font-semibold">
                   {formatPlanLabel(usage.plan)}
@@ -344,30 +395,69 @@ export default function OverviewPage() {
               </div>
               <div className="px-4 py-3.5">
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                  Jobs available
+                  Pipeline tracked
                 </p>
-                <p className="mt-1.5 text-xl font-semibold">{countValue(counts.job)}</p>
+                <p className="mt-1.5 font-mono text-xl font-semibold tabular-nums">
+                  {usageLoading ? "—" : usage.usage.applications}
+                </p>
               </div>
               <div className="px-4 py-3.5">
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                  Funding leads
+                  2027 Full-Funded
                 </p>
-                <p className="mt-1.5 text-xl font-semibold">
-                  {countValue(counts.scholarship + counts.grant)}
+                <p className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-primary">
+                  {fullFundedTotal}
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="mockup-frame overflow-hidden p-2">
-            <div className="overflow-hidden rounded-xl border border-slate-800/80 bg-slate-950">
-              <Image
-                src="/images/pipeline-analytics.svg"
-                alt="Pipeline velocity and upcoming milestone radar"
-                width={640}
-                height={440}
-                className="h-auto w-full object-cover"
-              />
+          <div className="rounded-2xl border border-border/85 bg-background/70 p-5 shadow-sm">
+            <div className="mb-3.5 flex items-center justify-between gap-2">
+              <div>
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">
+                  2027 Directory Radar
+                </p>
+                <h2 className="mt-0.5 text-sm font-semibold">Next Full-Funding Windows</h2>
+              </div>
+              <Badge variant="success" className="text-[10px]">
+                Live Catalog
+              </Badge>
+            </div>
+
+            <div className="space-y-2.5">
+              {featuredScholarships.map((sch) => (
+                <Link
+                  key={sch.id}
+                  href={opportunityDetailHref("scholarship", sch.id)}
+                  className="group flex items-start justify-between gap-3 rounded-xl border border-border/75 bg-card/85 p-3 transition-colors hover:border-primary/35"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold group-hover:text-primary">
+                      {sch.title}
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      {sch.provider} · {sch.country}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <DeadlineBadge value={sch.deadline} />
+                    <ArrowUpRight className="size-3.5 text-muted-foreground group-hover:text-primary" />
+                  </div>
+                </Link>
+              ))}
+            </div>
+
+            <div className="mt-3.5 flex items-center justify-between border-t border-border/70 pt-3 text-xs">
+              <span className="text-muted-foreground">
+                {counts.scholarship} scholarships · {counts.admission} admissions
+              </span>
+              <Link
+                href="/dashboard/scholarships"
+                className="font-semibold text-primary hover:underline"
+              >
+                View all →
+              </Link>
             </div>
           </div>
         </div>
@@ -396,7 +486,7 @@ export default function OverviewPage() {
                           {card.code}
                         </span>
                       )}
-                      <ArrowRight className="size-4 text-muted-foreground translate-x-0 transition-transform duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:translate-x-1 group-hover:text-primary" />
+                      <ArrowRight className="size-4 translate-x-0 text-muted-foreground transition-transform duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:translate-x-1 group-hover:text-primary" />
                     </span>
                   </div>
                   <div>
@@ -447,17 +537,21 @@ export default function OverviewPage() {
                 <p className="text-xs font-semibold">
                   Active Tier: {formatPlanLabel(usage.plan)}
                 </p>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {usage.plan === "starter" ? "FREE" : "PRO"}
+                <Badge
+                  variant={planBadgeText === "SUPERADMIN" ? "success" : "outline"}
+                  className="font-mono text-[10px]"
+                >
+                  {planBadgeText}
                 </Badge>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                Upgrade when you want more saved assets, higher AI generation volume, or
-                automated deadline alerts.
+                {usage.plan === "starter"
+                  ? "Upgrade when you want higher saved resume limits, more AI studio runs, or cohort capacity."
+                  : "Full high-volume workspace limits and automated deadline alerts are active."}
               </p>
               <Button variant="outline" size="sm" className="mt-3.5 w-full" asChild>
                 <Link href="/dashboard/settings#billing">
-                  {usage.plan === "starter" ? "Upgrade to Pro" : "Manage billing"}
+                  {usage.plan === "starter" ? "Upgrade to Pro" : "Manage billing & plan"}
                 </Link>
               </Button>
             </div>
@@ -476,7 +570,7 @@ export default function OverviewPage() {
           <CardHeader>
             <CardTitle className="text-lg">High-Leverage Next Actions</CardTitle>
             <CardDescription>
-              Keep the pipeline moving with focused, compound updates.
+              Keep your pipeline moving with focused, compound updates.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -492,9 +586,7 @@ export default function OverviewPage() {
                     </span>
                     <p className="text-sm font-semibold">{action.title}</p>
                   </div>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {action.body}
-                  </p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">{action.body}</p>
                 </div>
                 <Button variant="outline" size="sm" className="shrink-0" asChild>
                   <Link href={action.href}>

@@ -40,54 +40,54 @@ import {
 
 const stats = [
   {
-    code: "IDX-01",
-    label: "Active opportunities indexed",
-    value: "1,200+",
-    detail: "Curated scholarships, fellowships, research grants, admissions, and remote roles.",
+    code: "DIR-27",
+    label: "2027 Scholarships & Admissions",
+    value: "56+",
+    detail: "Verified 2027 full-funding fellowships (Chevening, Gates, Erasmus Mundus, DAAD, JJ/WBGSP) plus live feeds.",
   },
   {
     code: "VEL-02",
     label: "Time reclaimed per cycle",
     value: "12 hrs",
-    detail: "Automated resume alignment scoring, citation-backed cover letters, and deadline radar.",
+    detail: "Live ATS resume preview, AI Essay Coach, interview prep kits, and unified Milestone Radar.",
   },
   {
     code: "OPS-03",
-    label: "Applicants & cohorts active",
-    value: "3.4k",
-    detail: "Students, researchers, and early-career operators running multi-track pipelines.",
+    label: "Opportunities indexed live",
+    value: "1,200+",
+    detail: "Blends Neon-hosted 2027 directory items with Grants.gov, Remotive, and U.S. College Scorecard.",
   },
 ];
 
 const featureTiles = [
   {
-    tag: "Discovery Engine",
-    title: "Discovery that stays organized",
-    body: "Search scholarships, grants, jobs, and admissions without losing deadlines, notes, or eligibility criteria.",
+    tag: "2027 Directory",
+    title: "Verified 2027 funding & admissions",
+    body: "Filter full-funding scholarships, Erasmus Mundus consortium degrees, and JJ/WBGSP tracks by coverage, country, and discipline.",
     metric: "4 unified tracks",
     Icon: Search,
     featured: true,
   },
   {
     tag: "AI Writing Studio",
-    title: "Application assets in one place",
-    body: "Generate cover letters, tailor resumes, and keep every draft linked to the exact opportunity.",
-    metric: "94% avg. ATS match",
+    title: "Resume, Essay & Cover Letter Studios",
+    body: "Side-by-side live ATS resume builder, AI Essay Coach (Outline, Critique, Tighten), and multi-page PDF exports.",
+    metric: "Live ATS + Coach",
     Icon: WandSparkles,
     featured: false,
   },
   {
     tag: "Pipeline Command",
-    title: "A calmer command center",
-    body: "See what is due, what is active, and what needs attention from one distraction-free Kanban and list workspace.",
+    title: "Command Palette (⌘K) & Kanban",
+    body: "Jump anywhere in milliseconds, filter applications by track, export CSVs, and generate STAR interview prep kits.",
     metric: "8 pipeline stages",
     Icon: FolderKanban,
     featured: false,
   },
   {
     tag: "Infrastructure",
-    title: "Neon Postgres foundation",
-    body: "Serverless Neon Postgres persistence, TOTP MFA security, and deterministic AI fallbacks built for reliability.",
+    title: "Better Auth + Neon Serverless DB",
+    body: "Self-hosted Better Auth sessions, QR-code TOTP 2FA with backup codes, JSON workspace export, and Neon Postgres sync.",
     metric: "Zero-downtime sync",
     Icon: ShieldCheck,
     featured: true,
@@ -97,18 +97,18 @@ const featureTiles = [
 const workflow = [
   {
     step: "01",
-    title: "Index every path in one view",
-    body: "Scholarships, grants, jobs, and admissions live in a unified pipeline instead of scattered spreadsheets and browser tabs.",
+    title: "Shortlist from the 2027 Directory & live feeds",
+    body: "Scholarships, graduate admissions, grants, and jobs live in one Neon-backed catalog with instant coverage and deadline filters.",
   },
   {
     step: "02",
-    title: "Draft tailored materials faster",
-    body: "Use AI citation engines and saved resume versions to craft high-converting essays and cover letters in minutes.",
+    title: "Draft stronger materials in dedicated studios",
+    body: "Build ATS-scored resumes, run AI Essay Coach on scholarship prompts, and generate citation-backed cover letters.",
   },
   {
     step: "03",
-    title: "Stay ahead of every deadline",
-    body: "Know what is due next, where recommenders stand, and which applications deserve your focus today.",
+    title: "Stay ahead of every deadline, referee & panel",
+    body: "Milestone Radar merges application deadlines, scheduled interviews, and pending recommendation letters in one view.",
   },
 ];
 
@@ -119,10 +119,10 @@ const plans = [
     price: "$0",
     detail: "For solo applicants getting organized with zero friction.",
     perks: [
-      "Unlimited opportunity searches across all 4 tracks",
+      "Full 2027 Master's Scholarship & Admissions Directory",
       "5 tailored resumes & 50 tracked applications",
-      "20 AI cover letters per month",
-      "Full essay editor & recommender tracker",
+      "20 AI cover letters + AI Essay & Interview Coach",
+      "Live ATS preview, recommender tracker & CSV/JSON export",
     ],
     href: "/signup",
     cta: "Start free",
@@ -137,7 +137,7 @@ const plans = [
       "100 tailored resumes & 1,000 tracked applications",
       "250 AI cover letters & resume tailoring runs / mo",
       "Automated 7/3/1-day deadline email reminders",
-      "Priority workspace support & multi-device MFA",
+      "Priority workspace support & Better Auth 2FA",
     ],
     href: "/signup",
     cta: "Start Pro",
@@ -148,44 +148,43 @@ const plans = [
 const faqs = [
   {
     id: "faq-1",
-    question: "Does LaunchPath work without third-party AI or job APIs configured?",
+    question: "What is included in the 2027 Master's Scholarship Directory?",
     answer:
-      "Yes. Opportunity feeds, resume scoring, and cover-letter generation include built-in deterministic fallbacks so your workspace remains fast and functional at all times.",
+      "Over 38 curated 2027 Master's and Doctoral fellowships — including Chevening, Gates Cambridge, Knight-Hennessy, Rhodes, Schwarzman, Fulbright, DAAD EPOS, JJ/WBGSP, AI Colony, and Erasmus Mundus Joint Masters — plus 18 scholarship-linked graduate admissions programmes.",
   },
   {
     id: "faq-2",
-    question: "Can I use it for both academic funding and career applications?",
+    question: "Does LaunchPath work without third-party AI keys configured?",
     answer:
-      "That is the core architecture. Scholarships, research grants, graduate admissions, interviews, jobs, resumes, and recommenders all share the same calm workspace.",
+      "Yes. Opportunity feeds, ATS resume scoring, cover-letter generation, AI Essay Coach, and Interview Prep Kits include deterministic fallbacks so every studio works reliably offline or without API keys.",
   },
   {
     id: "faq-3",
-    question: "How is my application data stored and secured?",
+    question: "How is my authentication and application data secured?",
     answer:
-      "All workspace records are persisted in serverless Neon Postgres with encrypted integration secrets, scrypt password hashing, and native TOTP multi-factor authentication.",
+      "LaunchPath runs on Neon Serverless Postgres and Better Auth with HTTP-only signed session cookies, scrypt password hashing, TOTP Two-Factor Authentication with backup codes, and one-click JSON data export.",
   },
 ];
 
 export default function Home() {
   return (
     <div className="space-y-24 pb-12 md:space-y-32">
-      {/* Hero Section: asymmetric editorial framing + interactive studio preview */}
       <section className="relative pt-2 lg:pt-6">
         <div className="mx-auto max-w-4xl text-center">
           <div className="inline-flex items-center gap-2.5 rounded-full border border-border/85 bg-card/90 px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground shadow-2xs backdrop-blur-md">
             <Sparkles className="size-3.5 text-primary" />
-            <span>Calm Opportunity Operating System</span>
+            <span>2027 Scholarship Directory Live</span>
             <span className="size-1 rounded-full bg-primary/60" />
-            <span className="font-mono text-primary">Neon Cloud Live</span>
+            <span className="font-mono text-primary">Neon + Better Auth</span>
           </div>
 
           <h1 className="mx-auto mt-7 max-w-4xl text-[clamp(2.35rem,4.5vw+1rem,4.35rem)] font-semibold leading-[1.06] tracking-tight">
-            Run scholarships, jobs, grants, and admissions with room to think.
+            Run 2027 scholarships, admissions, grants, and jobs with room to think.
           </h1>
 
           <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-            LaunchPath unifies opportunity discovery, AI-assisted writing, and deadline
-            telemetry into one deliberate workspace—replacing tab chaos with clear momentum.
+            LaunchPath unifies verified 2027 funding discovery, AI-coached essays &amp; resumes,
+            and deadline telemetry into one deliberate workspace—replacing tab chaos with clear momentum.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -203,20 +202,19 @@ export default function Home() {
           <div className="mt-8 flex flex-wrap items-center justify-center gap-x-7 gap-y-2.5 text-xs font-medium text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="size-3.5 text-success" />
-              Serverless Neon Postgres
+              2027 Master&apos;s Scholarship Directory
             </span>
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="size-3.5 text-success" />
-              AI resume &amp; cover letter studio
+              Neon Serverless Postgres &amp; Better Auth
             </span>
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="size-3.5 text-success" />
-              Zero credit card required
+              AI Resume, Essay &amp; Interview Studios
             </span>
           </div>
         </div>
 
-        {/* Interactive Hero Studio Stage with shadcn Tabs */}
         <div className="relative mx-auto mt-12 max-w-6xl lg:mt-14">
           <div className="pointer-events-none absolute -inset-x-6 -top-8 -bottom-8 -z-10 rounded-3xl bg-[radial-gradient(circle_at_50%_0%,rgba(59,130,246,0.12),transparent_58%),radial-gradient(circle_at_85%_80%,rgba(16,185,129,0.09),transparent_52%)] blur-2xl" />
 
@@ -288,7 +286,6 @@ export default function Home() {
             </TabsContent>
           </Tabs>
 
-          {/* Architectural Telemetry Bar below Hero Mockup */}
           <Card className="relative z-10 mt-5 overflow-hidden py-0 lg:-mt-8 lg:mx-6">
             <div className="grid divide-y divide-border/75 md:grid-cols-[1.15fr_1.3fr_1fr] md:divide-x md:divide-y-0">
               <div className="flex items-center justify-between gap-4 p-5">
@@ -300,7 +297,7 @@ export default function Home() {
                     <span className="font-mono tabular-nums text-primary">94%</span> Resume Alignment
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Auto-scored against role &amp; grant criteria
+                    Live ATS preview &amp; AI Essay Coach
                   </p>
                 </div>
                 <Badge variant="success" className="h-8 px-2.5 font-mono text-xs font-bold">
@@ -315,7 +312,7 @@ export default function Home() {
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <Badge variant="default" className="normal-case tracking-normal">
                     <GraduationCap className="size-3" />
-                    Scholarships
+                    2027 Scholarships
                   </Badge>
                   <Badge variant="default" className="normal-case tracking-normal">
                     <BriefcaseBusiness className="size-3" />
@@ -331,11 +328,11 @@ export default function Home() {
               <div className="flex items-center justify-between gap-4 p-5">
                 <div>
                   <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Cloud Persistence
+                    Cloud &amp; Identity
                   </p>
-                  <p className="mt-1 text-base font-semibold">Neon Serverless DB</p>
+                  <p className="mt-1 text-base font-semibold">Neon + Better Auth</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Instant sync across essays &amp; deadlines
+                    Instant sync, 2FA &amp; JSON portability
                   </p>
                 </div>
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
@@ -347,7 +344,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Architectural Telemetry Ledger (replaces generic 3-equal-card grid) */}
       <section id="product" className="cv-auto mx-auto max-w-6xl">
         <Card className="overflow-hidden py-0">
           <div className="grid divide-y divide-border/75 md:grid-cols-[1.25fr_1fr_1fr] md:divide-x md:divide-y-0">
@@ -374,7 +370,6 @@ export default function Home() {
         </Card>
       </section>
 
-      {/* Visual Product Studios — Asymmetric Bento Pair */}
       <section className="cv-auto space-y-12">
         <div className="flex flex-col items-start justify-between gap-6 border-b border-border/75 pb-8 lg:flex-row lg:items-end">
           <div className="space-y-3">
@@ -393,7 +388,6 @@ export default function Home() {
         </div>
 
         <div className="grid gap-6 lg:grid-cols-[1.12fr_0.88fr]">
-          {/* Studio Card 1: AI Resume & Cover Letter Studio */}
           <Card className="hover-card justify-between overflow-hidden p-0">
             <CardHeader className="space-y-3 p-7 pb-0 sm:p-8 sm:pb-0">
               <div className="flex items-center justify-between gap-2">
@@ -401,11 +395,11 @@ export default function Home() {
                 <span className="font-mono text-xs text-muted-foreground">STUDIO // 01</span>
               </div>
               <CardTitle className="text-2xl sm:text-[1.65rem]">
-                Tailor resumes and cover letters with live role-alignment scoring.
+                Tailor resumes, essays, and cover letters with live feedback.
               </CardTitle>
               <CardDescription className="max-w-xl text-sm sm:text-base">
-                See exactly which achievements match the target scholarship or job
-                description, insert citation-backed paragraphs, and export clean PDFs in one click.
+                Watch your ATS readiness climb live as you edit, run AI Essay Coach against
+                exact scholarship prompts, and export crisp multi-page PDFs.
               </CardDescription>
             </CardHeader>
 
@@ -422,19 +416,18 @@ export default function Home() {
             </CardContent>
           </Card>
 
-          {/* Studio Card 2: Deadline Radar & Velocity */}
           <Card className="hover-card justify-between overflow-hidden p-0">
             <CardHeader className="space-y-3 p-7 pb-0 sm:p-8 sm:pb-0">
               <div className="flex items-center justify-between gap-2">
-                <Badge variant="outline">Deadline Radar &amp; Recommenders</Badge>
+                <Badge variant="outline">Milestone Radar &amp; Prep</Badge>
                 <span className="font-mono text-xs text-muted-foreground">STUDIO // 02</span>
               </div>
               <CardTitle className="text-2xl sm:text-[1.65rem]">
-                Spot upcoming milestones before they become emergencies.
+                Spot upcoming deadlines, interviews, and referees early.
               </CardTitle>
               <CardDescription className="max-w-xl text-sm sm:text-base">
-                Automated milestone tracking keeps essays, recommendation letters, and
-                interview rounds visible across your entire semester or job search.
+                Unified milestone tracking keeps scholarship deadlines, recommendation letters,
+                and AI interview prep kits visible across your entire cycle.
               </CardDescription>
             </CardHeader>
 
@@ -453,7 +446,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Workflow & Feature Architecture */}
       <section id="workflow" className="cv-auto grid gap-12 lg:grid-cols-[0.92fr_1.08fr] lg:items-start">
         <div className="space-y-6">
           <Badge variant="outline">How LaunchPath works</Badge>
@@ -477,9 +469,7 @@ export default function Home() {
                       {item.title}
                     </h3>
                   </div>
-                  <p className="text-sm leading-relaxed text-muted-foreground">
-                    {item.body}
-                  </p>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{item.body}</p>
                 </CardContent>
               </Card>
             ))}
@@ -518,7 +508,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Pricing & shadcn Accordion FAQ Section */}
       <section id="pricing" className="cv-auto grid gap-10 xl:grid-cols-[1.08fr_0.92fr] xl:items-start">
         <Card className="p-7 sm:p-10">
           <div className="space-y-3">
@@ -527,7 +516,7 @@ export default function Home() {
               Simple pricing that respects your runway.
             </h2>
             <p className="max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-              Start free with full access to opportunity discovery and pipeline tracking.
+              Start free with full access to the 2027 Directory and pipeline tracking.
               Upgrade only when you need higher AI generation volume.
             </p>
           </div>
@@ -564,7 +553,7 @@ export default function Home() {
 
                 <CardContent>
                   <Separator className="mb-5" />
-                  <ul className="space-y-3 text-xs sm:text-sm text-muted-foreground">
+                  <ul className="space-y-3 text-xs text-muted-foreground sm:text-sm">
                     {plan.perks.map((perk) => (
                       <li key={perk} className="flex items-start gap-2.5">
                         <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
@@ -616,8 +605,8 @@ export default function Home() {
                 Step into a calmer application workspace.
               </h3>
               <p className="max-w-lg text-sm leading-relaxed text-muted-foreground">
-                Create your account or sign in to explore the live dashboard, AI studio,
-                and Neon-backed application pipeline.
+                Create your account or sign in to explore the 2027 Scholarship Directory, AI
+                studios, and Neon-backed pipeline.
               </p>
               <div className="flex flex-wrap gap-3 pt-2">
                 <Button size="lg" asChild>

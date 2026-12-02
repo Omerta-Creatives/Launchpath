@@ -131,13 +131,20 @@ export function ProductTour() {
 
   useEffect(() => {
     if (!active) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        finish(true);
+      }
+    };
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
+      window.removeEventListener("keydown", onKeyDown);
     };
-  }, [active, measure]);
+  }, [active, measure, finish]);
 
   if (!mounted || !active || !rect) return null;
 
@@ -171,6 +178,9 @@ export function ProductTour() {
       <AnimatePresence mode="wait">
         <motion.div
           key={stepIndex}
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="product-tour-title"
           initial={{ opacity: 0, y: 6, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -4, scale: 0.97 }}
@@ -183,7 +193,7 @@ export function ProductTour() {
               <Badge variant="outline" className="font-mono text-[10px]">
                 {String(stepIndex + 1).padStart(2, "0")} / {String(STEPS.length).padStart(2, "0")}
               </Badge>
-              <p className="pt-1 text-sm font-semibold">{step.title}</p>
+              <p id="product-tour-title" className="pt-1 text-sm font-semibold">{step.title}</p>
             </div>
             <Button
               type="button"

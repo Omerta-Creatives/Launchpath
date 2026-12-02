@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LoaderCircle } from "lucide-react";
-import { useSupabase } from "@/providers/SupabaseProvider";
+import { useAuth } from "@/providers/AuthProvider";
 import { ProductTour } from "@/components/tour/ProductTour";
 
 export default function DashboardClient({
@@ -11,7 +11,7 @@ export default function DashboardClient({
 }: {
   children: React.ReactNode;
 }) {
-  const { user, loading } = useSupabase();
+  const { user, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
@@ -25,11 +25,11 @@ export default function DashboardClient({
   if (loading) {
     return (
       <div className="surface-panel flex min-h-[60vh] flex-col items-center justify-center gap-3 px-6 text-center">
-        <LoaderCircle className="h-7 w-7 animate-spin text-primary" />
+        <LoaderCircle className="size-7 animate-spin text-primary" />
         <div>
           <p className="font-medium">Loading your workspace</p>
           <p className="text-sm text-muted-foreground">
-            We are checking your session and preparing the dashboard.
+            Verifying your Better Auth session and syncing Neon workspace state.
           </p>
         </div>
       </div>
@@ -39,7 +39,7 @@ export default function DashboardClient({
   if (!user) return null;
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full flex-col">
       <div className="flex-1 overflow-y-auto">{children}</div>
       <ProductTour />
     </div>

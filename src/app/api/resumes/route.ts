@@ -14,8 +14,8 @@ export async function GET(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "resumes:get");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
   });
   if (!rateLimit.ok) return rateLimit.response;
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("resumes")
     .select(RESUME_SELECT_COLUMNS)
     .eq("user_id", user.id)
@@ -47,8 +47,8 @@ export async function POST(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "resumes:post");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -72,7 +72,7 @@ export async function POST(req: Request) {
     return apiError("Name and email are required", { status: 422, headers: mergeHeaders(rateLimit.headers) });
   }
 
-  const planCheck = await checkPlanLimit(supabase, user, "resumes");
+  const planCheck = await checkPlanLimit(db, user, "resumes");
   if (!planCheck.ok) {
     return apiError(planCheck.message, { status: 402, headers: mergeHeaders(rateLimit.headers) }, {
       code: PLAN_LIMIT_ERROR_CODE,
@@ -84,7 +84,7 @@ export async function POST(req: Request) {
 
   const title = deriveResumeTitle(data, body.title);
 
-  const { data: row, error } = await supabase
+  const { data: row, error } = await db
     .from("resumes")
     .insert({ user_id: user.id, title, data })
     .select(RESUME_SELECT_COLUMNS)

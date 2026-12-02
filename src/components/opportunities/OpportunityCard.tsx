@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { ArrowUpRight, Bookmark, BookmarkCheck, Check, Loader2 } from "lucide-react";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -19,6 +20,7 @@ export function OpportunityCard({
   linkLabel = "View details",
   index = 0,
   deadline,
+  badge,
   detailHref,
   saved,
   applied,
@@ -28,11 +30,13 @@ export function OpportunityCard({
 }: {
   title: string;
   meta: OpportunityMeta[];
-  href: string;
+  href?: string;
   linkLabel?: string;
   index?: number;
   /** Free-text or ISO deadline; rendered as a due-soon / passed chip. */
   deadline?: string | null;
+  /** Optional status/coverage chip such as "Full Funding". */
+  badge?: string | null;
   /** In-app detail page; when set, the title becomes a link. */
   detailHref?: string;
   saved?: boolean;
@@ -41,6 +45,8 @@ export function OpportunityCard({
   onToggleSave?: () => void;
   onApply?: () => void;
 }) {
+  const hasExternalHref = Boolean(href && href !== "#");
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 8, scale: 0.985 }}
@@ -56,7 +62,19 @@ export function OpportunityCard({
         <div className="space-y-3.5">
           <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 px-5">
             <div className="min-w-0 space-y-2">
-              {deadline ? <DeadlineBadge value={deadline} /> : null}
+              {(deadline || badge) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {deadline ? <DeadlineBadge value={deadline} /> : null}
+                  {badge ? (
+                    <Badge
+                      variant={badge === "Full Funding" ? "success" : "secondary"}
+                      className="text-[10px]"
+                    >
+                      {badge}
+                    </Badge>
+                  ) : null}
+                </div>
+              )}
               <CardTitle className="text-base leading-snug">
                 {detailHref ? (
                   <Link
@@ -118,15 +136,17 @@ export function OpportunityCard({
                 Details
               </Link>
             )}
-            <a
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
-            >
-              {linkLabel}
-              <ArrowUpRight className="size-3.5" />
-            </a>
+            {hasExternalHref && (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+              >
+                {linkLabel}
+                <ArrowUpRight className="size-3.5" />
+              </a>
+            )}
           </div>
           {onApply && (
             <Button

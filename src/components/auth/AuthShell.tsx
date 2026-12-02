@@ -13,9 +13,9 @@ type AuthShellProps = {
 };
 
 const BENEFITS = [
-  "Track jobs, scholarships, grants, and admissions in one shared pipeline.",
-  "Generate tailored resumes and cover letters with role-alignment scoring.",
-  "Keep deadlines, recommenders, and next actions visible with Neon Cloud sync.",
+  "38+ verified 2027 Master's scholarships, graduate admissions, grants, and jobs.",
+  "Tailor resumes, essays, and cover letters with live ATS & coaching studios.",
+  "Protected by Better Auth 2FA and synced instantly to Neon Serverless Postgres.",
 ];
 
 export function AuthShell({
@@ -33,14 +33,14 @@ export function AuthShell({
         <div className="hidden flex-col justify-between gap-8 lg:flex">
           <div className="space-y-8">
             <Link href="/" className="group inline-flex items-center gap-3">
-              <span className="flex size-10 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#3B82F6,#10B981)] font-display text-xs font-bold text-slate-950 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.35),0_6px_16px_-4px_rgba(59,130,246,0.5)] scale-100 transition-transform duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.03]">
+              <span className="flex size-10 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#3B82F6,#10B981)] font-display text-xs font-bold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.35),0_6px_16px_-4px_rgba(59,130,246,0.5)] scale-100 transition-transform duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.03]">
                 LP
               </span>
               <div>
-                <p className="font-display text-base font-semibold tracking-tight leading-none">
+                <p className="font-display text-base font-semibold leading-none tracking-tight">
                   LaunchPath
                 </p>
-                <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground leading-none">
+                <p className="mt-1 font-mono text-[10px] uppercase leading-none tracking-[0.18em] text-muted-foreground">
                   Opportunity OS
                 </p>
               </div>
@@ -55,7 +55,7 @@ export function AuthShell({
                 One spacious workspace for every application path.
               </h1>
               <p className="max-w-lg text-sm leading-relaxed text-muted-foreground xl:text-base">
-                Discover opportunities, draft stronger materials, and stay ahead of
+                Discover 2027 fellowships, draft stronger statements, and stay ahead of
                 deadlines without juggling scattered tabs.
               </p>
             </div>
@@ -93,7 +93,7 @@ export function AuthShell({
           <Card className="w-full max-w-md p-7 sm:p-9">
             <div>
               <Link href="/" className="mb-7 inline-flex items-center gap-2.5 lg:hidden">
-                <span className="flex size-8 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#3B82F6,#10B981)] font-display text-xs font-bold text-slate-950">
+                <span className="flex size-8 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#3B82F6,#10B981)] font-display text-xs font-bold text-white">
                   LP
                 </span>
                 <span className="font-display text-sm font-semibold">LaunchPath</span>

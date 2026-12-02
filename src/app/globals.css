@@ -223,13 +223,15 @@ body::before {
     box-shadow 200ms var(--ease-out),
     border-color 200ms var(--ease-out);
 
-  &:hover {
-    translate: 0px -2px;
-    border-color: color-mix(in oklab, var(--primary) 28%, var(--border));
-    box-shadow:
-      0 2px 6px -1px rgba(15, 23, 42, 0.04),
-      0 14px 32px -12px rgba(15, 23, 42, 0.1),
-      0 28px 60px -24px rgba(15, 23, 42, 0.14);
+  @media (hover: hover) {
+    &:hover {
+      translate: 0px -2px;
+      border-color: color-mix(in oklab, var(--primary) 28%, var(--border));
+      box-shadow:
+        0 2px 6px -1px rgba(15, 23, 42, 0.04),
+        0 14px 32px -12px rgba(15, 23, 42, 0.1),
+        0 28px 60px -24px rgba(15, 23, 42, 0.14);
+    }
   }
 }
 

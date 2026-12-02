@@ -1,54 +1,54 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { Eye, EyeOff } from "lucide-react";
+import { toast } from "sonner";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { toast } from "sonner";
-import { useSupabase } from "@/providers/SupabaseProvider";
+import { authClient } from "@/lib/auth-client";
 
 function ResetPasswordContent() {
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [linkValid, setLinkValid] = useState<boolean | null>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get("token") || "";
-  const { supabase } = useSupabase();
-
-  useEffect(() => {
-    let cancelled = false;
-
-    if (token) {
-      setLinkValid(true);
-      return;
-    }
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!cancelled) setLinkValid(Boolean(session));
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [supabase, token]);
 
   async function handleResetPassword(e: React.FormEvent) {
     e.preventDefault();
+    if (password.length < 8) {
+      toast.error("Password must be at least 8 characters");
+      return;
+    }
+    if (password !== confirm) {
+      toast.error("Passwords do not match");
+      return;
+    }
+
     setLoading(true);
+    try {
+      const { error } = await authClient.resetPassword({
+        newPassword: password,
+        token,
+      });
 
-    const { error } = await supabase.auth.updateUser({ password, token: token || undefined });
+      if (error) {
+        toast.error(error.message || "Invalid or expired reset link");
+        return;
+      }
 
-    setLoading(false);
-
-    if (error) {
-      toast.error(error.message || "Failed to reset password.");
-    } else {
-      toast.success("Password updated successfully. Please log in.");
+      toast.success("Password updated! Sign in with your new password.");
       router.push("/login");
+    } catch {
+      toast.error("Network error. Please try again.");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -56,7 +56,7 @@ function ResetPasswordContent() {
     <AuthShell
       eyebrow="Secure access"
       title="Choose a new password"
-      description="Set a strong new password for your LaunchPath account and then sign back in."
+      description="Set a strong new password for your LaunchPath account."
       footer={
         <>
           Need a fresh reset email?{" "}
@@ -66,27 +66,58 @@ function ResetPasswordContent() {
         </>
       }
     >
-      {linkValid === false ? (
-        <p className="text-center text-sm text-muted-foreground">
-          This reset link is invalid or has expired. Request a new one above.
-        </p>
+      {!token ? (
+        <div className="space-y-4 text-center text-sm text-muted-foreground">
+          <p>This reset link is missing its security token or has expired.</p>
+          <Button variant="outline" asChild>
+            <Link href="/forgot-password">Request a new reset link</Link>
+          </Button>
+        </div>
       ) : (
         <form onSubmit={handleResetPassword} className="space-y-5">
           <div className="space-y-2">
             <Label htmlFor="new-password">New password</Label>
+            <div className="relative">
+              <Input
+                id="new-password"
+                type={showPassword ? "text" : "password"}
+                placeholder="At least 8 characters"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+                minLength={8}
+                className="pr-10"
+                required
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="confirm-password">Confirm new password</Label>
             <Input
-              id="new-password"
-              type="password"
-              placeholder="Create a strong password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              id="confirm-password"
+              type={showPassword ? "text" : "password"}
+              placeholder="Re-enter your new password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
               autoComplete="new-password"
+              minLength={8}
               required
             />
           </div>
 
-          <Button type="submit" className="w-full" disabled={loading || linkValid !== true}>
-            {loading ? "Updating..." : "Update Password"}
+          <Button type="submit" className="w-full" size="lg" disabled={loading}>
+            {loading ? "Updating..." : "Update password"}
           </Button>
         </form>
       )}

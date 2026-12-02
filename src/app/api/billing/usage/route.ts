@@ -18,8 +18,8 @@ export async function GET(req: Request) {
   const preAuth = applyPreAuthRateLimit(req, "billing:usage:get");
   if (!preAuth.ok) return preAuth.response;
 
-  const { supabase, user, errorResponse } = await requireApiUser();
-  if (errorResponse) return errorResponse;
+  const { db, user, errorResponse } = await requireApiUser();
+  if (errorResponse || !user) return errorResponse;
 
   const rateLimit = applyRateLimit({
     request: req,
@@ -35,10 +35,10 @@ export async function GET(req: Request) {
 
   try {
     const [resumes, applications, interviews, coverLetters] = await Promise.all([
-      countOwnedRows(supabase, "resumes", user.id),
-      countOwnedRows(supabase, "applications", user.id),
-      countOwnedRows(supabase, "interviews", user.id),
-      countCoverLettersThisMonth(supabase, user.id),
+      countOwnedRows(db, "resumes", user.id),
+      countOwnedRows(db, "applications", user.id),
+      countOwnedRows(db, "interviews", user.id),
+      countCoverLettersThisMonth(db, user.id),
     ]);
 
     const pct = (used: number, limit: number) => Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
