@@ -81,12 +81,12 @@ create table if not exists public."twoFactor" (
 create index if not exists better_auth_two_factor_user_idx on public."twoFactor" ("userId");
 create index if not exists better_auth_two_factor_secret_idx on public."twoFactor" (secret);
 
--- 2) Migrate existing users & credential passwords from legacy `public.users` (if present)
+-- 2) Migrate existing users & credential passwords from legacy `public.users` base table (if present)
 do $$
 begin
   if exists (
     select 1 from information_schema.tables
-    where table_schema = 'public' and table_name = 'users'
+    where table_schema = 'public' and table_name = 'users' and table_type = 'BASE TABLE'
   ) then
     insert into public."user" (
       id,
@@ -207,7 +207,65 @@ begin
   end loop;
 end $$;
 
--- 4) Drop obsolete legacy pre-Better-Auth tables
-drop table if exists public.user_mfa_factors cascade;
-drop table if exists public.password_reset_tokens cascade;
-drop table if exists public.users cascade;
+-- 4) Drop obsolete legacy pre-Better-Auth base tables and expose zero-downtime compatibility views
+do $$
+begin
+  if exists (
+    select 1 from information_schema.tables
+    where table_schema = 'public' and table_name = 'user_mfa_factors' and table_type = 'BASE TABLE'
+  ) then
+    drop table public.user_mfa_factors cascade;
+  end if;
+
+  if exists (
+    select 1 from information_schema.tables
+    where table_schema = 'public' and table_name = 'password_reset_tokens' and table_type = 'BASE TABLE'
+  ) then
+    drop table public.password_reset_tokens cascade;
+  end if;
+
+  if exists (
+    select 1 from information_schema.tables
+    where table_schema = 'public' and table_name = 'users' and table_type = 'BASE TABLE'
+  ) then
+    drop table public.users cascade;
+  end if;
+end $$;
+
+create or replace view public.users as
+select
+  u.id,
+  u.email,
+  coalesce(a.password, '') as password_hash,
+  u.role,
+  jsonb_build_object(
+    'plan', u.plan,
+    'stripe_customer_id', u."stripeCustomerId",
+    'stripe_subscription_id', u."stripeSubscriptionId"
+  ) as app_metadata,
+  jsonb_build_object(
+    'name', u.name,
+    'full_name', u.name
+  ) as user_metadata,
+  u."createdAt" as created_at,
+  u."updatedAt" as updated_at
+from public."user" u
+left join lateral (
+  select acc.password
+  from public."account" acc
+  where acc."userId" = u.id and acc."providerId" = 'credential'
+  limit 1
+) a on true;
+
+create or replace view public.user_mfa_factors as
+select
+  tf.id,
+  tf."userId" as user_id,
+  'Authenticator App'::text as friendly_name,
+  tf.secret as secret_encrypted,
+  coalesce(tf.verified, true) as verified,
+  null::bigint as last_used_step,
+  now() as created_at,
+  now() as updated_at
+from public."twoFactor" tf
+where false;

@@ -1,8 +1,16 @@
 -- LaunchPath Neon Postgres Workspace Upgrades (0002)
 -- Idempotent enhancements for richer Interview Prep AI kits and Contact form persistence.
 
-alter table if exists public.user_mfa_factors
-  add column if not exists last_used_step bigint;
+do $$
+begin
+  if exists (
+    select 1 from information_schema.tables
+    where table_schema = 'public' and table_name = 'user_mfa_factors' and table_type = 'BASE TABLE'
+  ) then
+    alter table public.user_mfa_factors
+      add column if not exists last_used_step bigint;
+  end if;
+end $$;
 
 alter table if exists public.interviews
   add column if not exists interviewer text not null default '',

@@ -59,10 +59,38 @@ function verifyLegacyScryptPassword(password: string, stored: string): boolean {
   }
 }
 
+function resolveBaseUrl(): string | undefined {
+  if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL;
+  if (process.env.NEXT_PUBLIC_BASE_URL) return process.env.NEXT_PUBLIC_BASE_URL;
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  }
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
+  }
+  return undefined;
+}
+
+function resolveTrustedOrigins(): string[] {
+  const origins = new Set<string>(["http://localhost:3000", "http://127.0.0.1:3000"]);
+  for (const candidate of [
+    process.env.BETTER_AUTH_URL,
+    process.env.NEXT_PUBLIC_BASE_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : undefined,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+  ]) {
+    if (candidate?.trim()) origins.add(candidate.trim().replace(/\/$/, ""));
+  }
+  return Array.from(origins);
+}
+
 export const auth = betterAuth({
   appName: "LaunchPath",
   secret: getAuthSecret(),
-  baseURL: process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_BASE_URL || undefined,
+  baseURL: resolveBaseUrl(),
+  trustedOrigins: resolveTrustedOrigins(),
   database: getPgPool(),
   advanced: {
     database: {
